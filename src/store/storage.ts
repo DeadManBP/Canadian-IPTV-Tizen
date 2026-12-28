@@ -349,7 +349,9 @@ export class AppStorage {
     if (parsed.settings && typeof parsed.settings === 'object') {
       var s = parsed.settings;
       var next: Partial<AppSettings> = {};
-      if (typeof s.catalog_refresh_choice === 'string') next.catalog_refresh_choice = s.catalog_refresh_choice;
+      if (typeof s.catalog_refresh_choice === 'string' || typeof s.catalog_refresh_choice === 'number') {
+        next.catalog_refresh_choice = String(s.catalog_refresh_choice);
+      }
       if (typeof s.sort_descending === 'boolean') next.sort_descending = s.sort_descending;
       if (s.startup_mode === 'HOME' || s.startup_mode === 'LAST_SECTION' || s.startup_mode === 'RESUME_CHANNEL') {
         next.startup_mode = s.startup_mode as StartupMode;

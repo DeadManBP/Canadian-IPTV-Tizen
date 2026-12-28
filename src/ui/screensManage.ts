@@ -34,26 +34,121 @@ export interface ManageHost {
   openSleepTimerDialog: () => Promise<void>;
 }
 
+function rewriteShareUrlToDirect(rawUrl: string): string {
+  var u = rawUrl.trim();
+  if (!/^https?:\/\//i.test(u)) u = 'http://' + u;
+
+  // Google Drive share links -> direct download
+  if (/^https?:\/\/drive\.google\.com\//i.test(u)) {
+    var gdMatch = u.match(/\/file\/d\/([A-Za-z0-9_-]+)/) || u.match(/[?&]id=([A-Za-z0-9_-]+)/);
+    if (gdMatch) {
+      return 'https://drive.google.com/uc?export=download&id=' + gdMatch[1];
+    }
+  }
+
+  // Dropbox -> force dl=1
+  if (/^https?:\/\/(?:www\.)?dropbox\.com\//i.test(u)) {
+    if (/[?&]dl=0\b/i.test(u)) return u.replace(/([?&])dl=0\b/i, '$1dl=1');
+    if (!/[?&](?:dl|raw)=1\b/i.test(u)) return u + (u.indexOf('?') === -1 ? '?dl=1' : '&dl=1');
+  }
+
+  // GitHub Gist webpage -> raw
+  var gistMatch = u.match(/^https?:\/\/gist\.github\.com\/([^/]+\/[a-f0-9]+)(?:\/)?$/i);
+  if (gistMatch) {
+    return 'https://gist.githubusercontent.com/' + gistMatch[1] + '/raw';
+  }
+
+  // GitHub blob -> raw.githubusercontent.com
+  var blobMatch = u.match(/^https?:\/\/github\.com\/([^/]+\/[^/]+)\/blob\/(.+)$/i);
+  if (blobMatch) {
+    return 'https://raw.githubusercontent.com/' + blobMatch[1] + '/' + blobMatch[2];
+  }
+
+  // Pastebin webpage -> /raw/
+  var pbMatch = u.match(/^https?:\/\/(?:www\.)?pastebin\.com\/([A-Za-z0-9]+)$/i);
+  if (pbMatch) {
+    return 'https://pastebin.com/raw/' + pbMatch[1];
+  }
+
+  return u;
+}
+
+function resolveRelativeHref(baseUrl: string, href: string): string {
+  if (/^https?:\/\//i.test(href)) return href;
+  try {
+    return new URL(href, baseUrl).toString();
+  } catch (_e) {
+    var slash = baseUrl.lastIndexOf('/');
+    var prefix = slash > 8 ? baseUrl.slice(0, slash + 1) : baseUrl + '/';
+    return href.charAt(0) === '/' ? baseUrl.replace(/^(https?:\/\/[^/]+).*$/, '$1') + href : prefix + href;
+  }
+}
+
+async function fetchBackupTextSmart(rawInputUrl: string): Promise<string> {
+  var targetUrl = rewriteShareUrlToDirect(rawInputUrl);
+  var raw = await httpGetText(targetUrl, 15000);
+  var cleaned = raw.replace(/^\uFEFF/, '').trim();
+
+  if (cleaned.charAt(0) === '<') {
+    // 1. Android Canadian IPTV QR setup page -> follow backup.json link automatically
+    var androidBackup = cleaned.match(/href=['"]([^'"]*backup\.json)['"]/i);
+    if (androidBackup) {
+      var nextUrl = resolveRelativeHref(targetUrl, androidBackup[1]);
+      cleaned = (await httpGetText(nextUrl, 15000)).replace(/^\uFEFF/, '').trim();
+    } else {
+      // 2. Python / nginx directory listing -> look for canadian-iptv*.json or single .json file
+      var jsonFileMatch =
+        cleaned.match(/href=['"]([^'"]*canadian-iptv[^'"]*\.json)['"]/i) ||
+        cleaned.match(/href=['"]([^'"]*backup[^'"]*\.json)['"]/i) ||
+        cleaned.match(/href=['"]([^'"]+\.json)['"]/i);
+      if (jsonFileMatch) {
+        var jsonUrl = resolveRelativeHref(targetUrl, jsonFileMatch[1]);
+        cleaned = (await httpGetText(jsonUrl, 15000)).replace(/^\uFEFF/, '').trim();
+      }
+    }
+  }
+
+  if (cleaned.charAt(0) === '<') {
+    var titleMatch = cleaned.match(/<title[^>]*>([^<]+)<\/title>/i);
+    var pageTitle = titleMatch ? ' ("' + titleMatch[1].trim() + '")' : '';
+    throw new Error(
+      'That URL returned an HTML webpage' +
+        pageTitle +
+        ' instead of raw JSON.\n\nMake sure to use the Raw / Direct Download URL (or append /backup.json if pointing to Android IPTV QR setup).'
+    );
+  }
+  return cleaned;
+}
+
 function runBackupImportFromUrl(host: ManageHost, onDone: () => void): void {
   showPrompt(
     '🌐',
     'Import Backup from URL',
-    'Enter an HTTP URL serving canadian-iptv-backup.json (for example, from your Steam Deck on Wi-Fi: http://192.168.1.50:8000/canadian-iptv-backup.json):',
+    'Enter your Android QR URL, Steam Deck URL (http://IP:8000), Raw Gist, Dropbox, or Google Drive link:',
     'http://',
     { placeholder: 'http://192.168.x.x:8000/canadian-iptv-backup.json', confirmLabel: 'Download & Restore' }
   ).then((url) => {
     if (!url || !url.trim()) return;
     showToast('Downloading backup…');
-    httpGetText(url.trim(), 15000)
+    fetchBackupTextSmart(url)
       .then((txt) => {
         var res = host.storage.importBackupJson(txt);
         host.invalidateCatalogCaches();
         host.applyScreenMargins();
-        showMessage(
-          '✓',
-          'Backup Restored',
-          'Restored ' + res.playlists + ' playlist(s) and ' + res.favourites + ' favourite(s).'
-        ).then(onDone);
+        if (res.playlists > 0) {
+          showConfirm(
+            '✓',
+            'Backup Restored',
+            'Restored ' + res.playlists + ' playlist(s) and ' + res.favourites + ' favourite(s).\n\nOpen TV Guide now to load your channels?',
+            '▶  Open TV Guide',
+            'Stay Here'
+          ).then((goGuide) => {
+            if (goGuide) host.navigate('GUIDE', { forceRefresh: true });
+            else onDone();
+          });
+        } else {
+          showMessage('✓', 'Backup Restored', 'Restored settings and ' + res.favourites + ' favourite(s).').then(onDone);
+        }
       })
       .catch((err) => {
         showMessage(
