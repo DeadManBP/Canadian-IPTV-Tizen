@@ -82,6 +82,12 @@ export function isTextEditingElement(el: Element | null): boolean {
   return false;
 }
 
+export function isMultilineTextElement(el: Element | null): boolean {
+  if (!el) return false;
+  var tag = el.tagName.toUpperCase();
+  return tag === 'TEXTAREA' || tag === 'SELECT';
+}
+
 export function isBackKey(e: KeyboardEvent): boolean {
   var code = e.keyCode || e.which;
   if (code === TV_KEYS.BACK || code === 27) return true;
@@ -96,6 +102,15 @@ export function focusElement(el: HTMLElement | null | undefined): void {
     el.focus();
   } catch (_ignored) {
     // skip
+  }
+}
+
+export function focusNoScroll(el: HTMLElement | null | undefined): void {
+  if (!el) return;
+  try {
+    el.focus({ preventScroll: true });
+  } catch (_ignored) {
+    focusElement(el);
   }
 }
 
@@ -155,19 +170,46 @@ export function moveSpatialFocus(
     var cand = items[i];
     if (cand === cur) continue;
     var r = cand.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) continue;
     var tx = r.left + r.width / 2;
     var ty = r.top + r.height / 2;
     var dx = tx - cx;
     var dy = ty - cy;
 
-    if (dir === 'left' && dx >= -4) continue;
-    if (dir === 'right' && dx <= 4) continue;
-    if (dir === 'up' && dy >= -4) continue;
-    if (dir === 'down' && dy <= 4) continue;
+    var overlapX = Math.min(rect.right, r.right) - Math.max(rect.left, r.left);
+    var overlapY = Math.min(rect.bottom, r.bottom) - Math.max(rect.top, r.top);
 
-    var primary = dir === 'left' || dir === 'right' ? Math.abs(dx) : Math.abs(dy);
-    var ortho = dir === 'left' || dir === 'right' ? Math.abs(dy) : Math.abs(dx);
-    var score = primary + ortho * 2.4;
+    if (dir === 'left') {
+      if (dx >= -4) continue;
+      if (overlapY >= -4 ? r.right > rect.right - 4 : r.right > rect.left + 8) continue;
+    } else if (dir === 'right') {
+      if (dx <= 4) continue;
+      if (overlapY >= -4 ? r.left < rect.left + 4 : r.left < rect.right - 8) continue;
+    } else if (dir === 'up') {
+      if (dy >= -4) continue;
+      if (overlapX >= -4 ? r.bottom > rect.bottom - 4 : r.bottom > rect.top + 8) continue;
+    } else if (dir === 'down') {
+      if (dy <= 4) continue;
+      if (overlapX >= -4 ? r.top < rect.top + 4 : r.top < rect.bottom - 8) continue;
+    }
+
+    var primaryGap =
+      dir === 'left'
+        ? Math.max(0, rect.left - r.right)
+        : dir === 'right'
+        ? Math.max(0, r.left - rect.right)
+        : dir === 'up'
+        ? Math.max(0, rect.top - r.bottom)
+        : Math.max(0, r.top - rect.bottom);
+
+    var orthoGap =
+      dir === 'left' || dir === 'right'
+        ? (overlapY >= 0 ? 0 : -overlapY)
+        : (overlapX >= 0 ? 0 : -overlapX);
+
+    var centerPrimary = dir === 'left' || dir === 'right' ? Math.abs(dx) : Math.abs(dy);
+    var centerOrtho = dir === 'left' || dir === 'right' ? Math.abs(dy) : Math.abs(dx);
+    var score = primaryGap + orthoGap * 2.5 + centerPrimary * 0.08 + centerOrtho * 0.02;
     if (score < bestScore) {
       bestScore = score;
       best = cand;
@@ -195,13 +237,23 @@ export function attachLongPressOk(
 ): void {
   var timer: number | null = null;
   var firedLong = false;
+  var keyDownArmed = false;
+
+  el.addEventListener('blur', () => {
+    keyDownArmed = false;
+    firedLong = false;
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+  });
 
   el.addEventListener('keydown', (e: KeyboardEvent) => {
     var code = e.keyCode || e.which;
     if (code !== TV_KEYS.ENTER) return;
     if (e.repeat) {
       e.preventDefault();
-      if (!firedLong) {
+      if (keyDownArmed && !firedLong) {
         firedLong = true;
         if (timer !== null) {
           window.clearTimeout(timer);
@@ -212,10 +264,12 @@ export function attachLongPressOk(
       return;
     }
     e.preventDefault();
+    keyDownArmed = true;
     firedLong = false;
     if (timer !== null) window.clearTimeout(timer);
     timer = window.setTimeout(() => {
       timer = null;
+      if (!keyDownArmed) return;
       firedLong = true;
       onLongPress();
     }, 450);
@@ -229,10 +283,13 @@ export function attachLongPressOk(
       window.clearTimeout(timer);
       timer = null;
     }
-    if (!firedLong) {
+    var wasArmed = keyDownArmed;
+    var wasLong = firedLong;
+    keyDownArmed = false;
+    firedLong = false;
+    if (wasArmed && !wasLong) {
       onShortClick();
     }
-    firedLong = false;
   });
 
   el.addEventListener('click', (e: MouseEvent) => {

@@ -86,6 +86,56 @@ function formatShortNowClock(): string {
   return h12 + ':' + mm + ' ' + ampm;
 }
 
+function wireBannerButtons(
+  bannerContainer: HTMLElement,
+  onLeftEdge: () => void,
+  onBottomExit: () => void
+): void {
+  var rows = bannerContainer.querySelectorAll('.guide-btn-row');
+  var grid: HTMLElement[][] = [];
+  for (var r = 0; r < rows.length; r++) {
+    var cols = rows[r].querySelectorAll('button');
+    var rowBtns: HTMLElement[] = [];
+    for (var c = 0; c < cols.length; c++) rowBtns.push(cols[c] as HTMLElement);
+    if (rowBtns.length > 0) grid.push(rowBtns);
+  }
+  for (var ri = 0; ri < grid.length; ri++) {
+    for (var ci = 0; ci < grid[ri].length; ci++) {
+      ((rIdx: number, cIdx: number, btn: HTMLElement) => {
+        btn.addEventListener('keydown', (e: KeyboardEvent) => {
+          var code = e.keyCode || e.which;
+          if (code === TV_KEYS.LEFT) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (cIdx > 0) focusElement(grid[rIdx][cIdx - 1]);
+            else onLeftEdge();
+          } else if (code === TV_KEYS.RIGHT) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (cIdx < grid[rIdx].length - 1) focusElement(grid[rIdx][cIdx + 1]);
+          } else if (code === TV_KEYS.UP) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (rIdx > 0) {
+              var upCol = Math.min(cIdx, grid[rIdx - 1].length - 1);
+              focusElement(grid[rIdx - 1][upCol]);
+            }
+          } else if (code === TV_KEYS.DOWN) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (rIdx < grid.length - 1) {
+              var dnCol = Math.min(cIdx, grid[rIdx + 1].length - 1);
+              focusElement(grid[rIdx + 1][dnCol]);
+            } else {
+              onBottomExit();
+            }
+          }
+        });
+      })(ri, ci, grid[ri][ci]);
+    }
+  }
+}
+
 export function renderHomeScreen(host: BrowseHost): void {
   var settings = host.storage.getSettings();
   var playlists = host.storage.getPlaylists();
@@ -211,6 +261,7 @@ export function renderHomeScreen(host: BrowseHost): void {
     }
   );
 
+  var rowBtns: HTMLElement[] = [];
   for (var ai = 0; ai < actions.length; ai++) {
     ((act: { title: string; sub: string; badge: string; onSelect: () => void }, idx: number) => {
       var btn = document.createElement('button');
@@ -229,11 +280,27 @@ export function renderHomeScreen(host: BrowseHost): void {
         var code = e.keyCode || e.which;
         if (code === TV_KEYS.LEFT) {
           e.preventDefault();
+          e.stopPropagation();
           host.focusNavRail();
-        } else if (code === TV_KEYS.UP && idx === 0 && host.pendingUpdate) {
-          // natural spatial move handles top button
+        } else if (code === TV_KEYS.UP) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (idx > 0) {
+            focusElement(rowBtns[idx - 1]);
+            rowBtns[idx - 1].scrollIntoView({ block: 'nearest' });
+          } else if (host.pendingUpdate) {
+            focusElement(header.querySelector('.tv-btn') as HTMLElement);
+          }
+        } else if (code === TV_KEYS.DOWN) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (idx < rowBtns.length - 1) {
+            focusElement(rowBtns[idx + 1]);
+            rowBtns[idx + 1].scrollIntoView({ block: 'nearest' });
+          }
         }
       });
+      rowBtns.push(btn);
       wrap.appendChild(btn);
     })(actions[ai], ai);
   }
@@ -898,16 +965,32 @@ export async function renderTvGuideScreen(host: BrowseHost, forceRefresh?: boole
           var code = e.keyCode || e.which;
           if (code === TV_KEYS.LEFT) {
             e.preventDefault();
+            e.stopPropagation();
             host.focusNavRail();
           } else if (code === TV_KEYS.RIGHT) {
             e.preventDefault();
-            if (vList && filteredChannels.length > 0) vList.focusIndex(vList.getFocusedIndex(), true);
-          } else if (code === TV_KEYS.UP && idx > 0) {
+            e.stopPropagation();
+            if (vList && filteredChannels.length > 0) {
+              vList.focusIndex(vList.getFocusedIndex(), true);
+            } else {
+              focusElement(document.getElementById('gb-search'));
+            }
+          } else if (code === TV_KEYS.UP) {
             e.preventDefault();
-            focusElement(catListEl.children[idx - 1] as HTMLElement);
-          } else if (code === TV_KEYS.DOWN && idx < entries.length - 1) {
+            e.stopPropagation();
+            if (idx > 0) {
+              var prevCat = catListEl.children[idx - 1] as HTMLElement;
+              focusElement(prevCat);
+              prevCat.scrollIntoView({ block: 'nearest' });
+            }
+          } else if (code === TV_KEYS.DOWN) {
             e.preventDefault();
-            focusElement(catListEl.children[idx + 1] as HTMLElement);
+            e.stopPropagation();
+            if (idx < entries.length - 1) {
+              var nextCat = catListEl.children[idx + 1] as HTMLElement;
+              focusElement(nextCat);
+              nextCat.scrollIntoView({ block: 'nearest' });
+            }
           }
         });
         catListEl.appendChild(btn);
@@ -1027,7 +1110,8 @@ export async function renderTvGuideScreen(host: BrowseHost, forceRefresh?: boole
             idx
           );
         },
-        onLeft: () => focusActiveCategory()
+        onLeft: () => focusActiveCategory(),
+        onTop: () => focusElement(document.getElementById('gb-options'))
       });
     } else {
       vList.setItems(filteredChannels, startIdx);
@@ -1066,6 +1150,13 @@ export async function renderTvGuideScreen(host: BrowseHost, forceRefresh?: boole
   document.getElementById('gb-refresh')!.addEventListener('click', () => {
     renderTvGuideScreen(host, true);
   });
+  wireBannerButtons(
+    bannerRight,
+    focusActiveCategory,
+    () => {
+      if (vList && filteredChannels.length > 0) vList.focusIndex(vList.getFocusedIndex(), true);
+    }
+  );
 
   renderCategories();
   applyFilter(true);
@@ -1073,13 +1164,16 @@ export async function renderTvGuideScreen(host: BrowseHost, forceRefresh?: boole
 
 export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolean): Promise<void> {
   host.contentEl.innerHTML =
-    '<div class="page-scroll"><div class="page-heading">Free TV</div><div class="page-subtitle" style="margin-top:10px;">Loading public Canadian & international channels…</div></div>';
+    '<div class="page-scroll" id="free-tv-loading"><div class="page-heading">Free TV</div><div class="page-subtitle" style="margin-top:10px;">Loading public Canadian & international channels…</div></div>';
+  var loadingSentinel = document.getElementById('free-tv-loading');
 
   var data: FreeTvCatalog;
   try {
     data = await loadFreeTvCatalog(host.storage, !!forceRefresh);
     host.setFreeCatalog(data);
+    if (loadingSentinel && !host.contentEl.contains(loadingSentinel)) return;
   } catch (err) {
+    if (loadingSentinel && !host.contentEl.contains(loadingSentinel)) return;
     host.contentEl.innerHTML =
       '<div class="page-scroll"><div class="page-heading">Could Not Load Free TV</div>' +
       '<div class="page-subtitle text-red" style="margin:10px 0 16px 0;">' +
@@ -1171,6 +1265,7 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
   syncSortBtn();
 
   var pumpProbes = () => {
+    if (!host.contentEl.contains(workspace)) return;
     while (activeProbes < 3 && probeQueue.length > 0) {
       var u = probeQueue.shift()!;
       if (typeof host.streamHealth[u] === 'number') continue;
@@ -1179,7 +1274,7 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
         probeStreamHealth(url, 4200)
           .then((ok) => {
             host.streamHealth[url] = ok ? 1 : -1;
-            applyFilter(false);
+            if (host.contentEl.contains(workspace)) applyFilter(false);
           })
           .then(
             () => {
@@ -1269,16 +1364,32 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
           var code = e.keyCode || e.which;
           if (code === TV_KEYS.LEFT) {
             e.preventDefault();
+            e.stopPropagation();
             host.focusNavRail();
-          } else if (code === TV_KEYS.RIGHT && vList && filtered.length > 0) {
+          } else if (code === TV_KEYS.RIGHT) {
             e.preventDefault();
-            vList.focusIndex(vList.getFocusedIndex(), true);
-          } else if (code === TV_KEYS.UP && idx > 0) {
+            e.stopPropagation();
+            if (vList && filtered.length > 0) {
+              vList.focusIndex(vList.getFocusedIndex(), true);
+            } else {
+              focusElement(document.getElementById('fb-sort'));
+            }
+          } else if (code === TV_KEYS.UP) {
             e.preventDefault();
-            focusElement(catListEl.children[idx - 1] as HTMLElement);
-          } else if (code === TV_KEYS.DOWN && idx < entries.length - 1) {
+            e.stopPropagation();
+            if (idx > 0) {
+              var prevCat = catListEl.children[idx - 1] as HTMLElement;
+              focusElement(prevCat);
+              prevCat.scrollIntoView({ block: 'nearest' });
+            }
+          } else if (code === TV_KEYS.DOWN) {
             e.preventDefault();
-            focusElement(catListEl.children[idx + 1] as HTMLElement);
+            e.stopPropagation();
+            if (idx < entries.length - 1) {
+              var nextCat = catListEl.children[idx + 1] as HTMLElement;
+              focusElement(nextCat);
+              nextCat.scrollIntoView({ block: 'nearest' });
+            }
           }
         });
         catListEl.appendChild(btn);
@@ -1344,6 +1455,14 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
   };
 
   var applyFilter = (focusChannels: boolean) => {
+    var listHadFocus = !!(vList && listEl.contains(document.activeElement));
+    var prevFocusedUrl = '';
+    if (vList && !focusChannels && filtered[vList.getFocusedIndex()]) {
+      prevFocusedUrl = filtered[vList.getFocusedIndex()].url;
+    } else if (focusChannels && host.lastPlayingUrl) {
+      prevFocusedUrl = host.lastPlayingUrl;
+    }
+
     var desc = !!host.storage.getSettings().sort_descending;
     filtered = [];
     var offline = 0;
@@ -1373,6 +1492,24 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
       return desc ? -cmp : cmp;
     });
 
+    var targetIdx = 0;
+    if (prevFocusedUrl && filtered.length > 0) {
+      var urlMatchIdx = -1;
+      for (var fi = 0; fi < filtered.length; fi++) {
+        if (filtered[fi].url === prevFocusedUrl) {
+          urlMatchIdx = fi;
+          break;
+        }
+      }
+      if (urlMatchIdx >= 0) {
+        targetIdx = urlMatchIdx;
+      } else if (!focusChannels && vList) {
+        targetIdx = Math.min(vList.getFocusedIndex(), filtered.length - 1);
+      }
+    } else if (!focusChannels && vList && filtered.length > 0) {
+      targetIdx = Math.min(vList.getFocusedIndex(), filtered.length - 1);
+    }
+
     fbStatus.textContent =
       filtered.length +
       ' shown • ' +
@@ -1386,7 +1523,7 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
         container: listEl,
         items: filtered,
         rowHeight: window.innerWidth >= 1400 ? 88 : 66,
-        initialIndex: 0,
+        initialIndex: targetIdx,
         renderRow: (ch, _idx, el) => {
           var h = host.streamHealth[ch.url];
           var isFav = host.storage.isFavourite(ch.name);
@@ -1437,15 +1574,23 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
         onLeft: () => {
           var activeBtn = (catListEl.querySelector('.cat-row.active') || catListEl.firstElementChild) as HTMLElement | null;
           focusElement(activeBtn);
-        }
+        },
+        onTop: () => focusElement(document.getElementById('fb-options'))
       });
     } else {
-      vList.setItems(filtered, focusChannels ? 0 : undefined);
+      vList.setItems(filtered, targetIdx, focusChannels || listHadFocus);
     }
 
     updateBanner(filtered[vList ? vList.getFocusedIndex() : 0] || null);
-    if (focusChannels && filtered.length > 0 && vList) {
-      vList.focusIndex(0, true);
+    if (focusChannels || listHadFocus) {
+      if (filtered.length > 0 && vList) {
+        vList.focusIndex(targetIdx, true);
+      } else {
+        var fallbackEl = (catListEl.querySelector('.cat-row.active') ||
+          catListEl.firstElementChild ||
+          fbHideBtn) as HTMLElement | null;
+        focusElement(fallbackEl);
+      }
     }
   };
 
@@ -1485,6 +1630,17 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
       }
     });
   });
+
+  wireBannerButtons(
+    bannerRight,
+    () => {
+      var activeBtn = (catListEl.querySelector('.cat-row.active') || catListEl.firstElementChild) as HTMLElement | null;
+      focusElement(activeBtn);
+    },
+    () => {
+      if (vList && filtered.length > 0) vList.focusIndex(vList.getFocusedIndex(), true);
+    }
+  );
 
   renderCategories();
   applyFilter(true);
@@ -1767,7 +1923,11 @@ export async function renderVodCatalogScreen(
             }
           });
         },
-        onLeft: () => host.focusNavRail()
+        onLeft: () => host.focusNavRail(),
+        onTop: () => {
+          var chip = (quickRow.querySelector('.tv-btn.active') || quickRow.firstElementChild) as HTMLElement | null;
+          focusElement(chip);
+        }
       });
     } else {
       vList.setItems(displayList, 0);
@@ -1806,13 +1966,54 @@ export async function renderVodCatalogScreen(
 
   var qButtons = quickRow.querySelectorAll('[data-sort-key]');
   for (var qb = 0; qb < qButtons.length; qb++) {
-    ((btnEl: HTMLElement) => {
+    ((btnEl: HTMLElement, qIdx: number) => {
       btnEl.addEventListener('click', () => {
         currentSort = btnEl.dataset.sortKey as VodSortMode;
         applySortAndFilter(false);
       });
-    })(qButtons[qb] as HTMLElement);
+      btnEl.addEventListener('keydown', (e: KeyboardEvent) => {
+        var code = e.keyCode || e.which;
+        if (code === TV_KEYS.LEFT) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (qIdx > 0) focusElement(qButtons[qIdx - 1] as HTMLElement);
+          else host.focusNavRail();
+        } else if (code === TV_KEYS.RIGHT) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (qIdx < qButtons.length - 1) focusElement(qButtons[qIdx + 1] as HTMLElement);
+        } else if (code === TV_KEYS.UP) {
+          e.preventDefault();
+          e.stopPropagation();
+          focusElement(qIdx === 0 ? sortBtn : catBtn);
+        } else if (code === TV_KEYS.DOWN) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (vList && displayList.length > 0) vList.focusIndex(vList.getFocusedIndex(), true);
+        }
+      });
+    })(qButtons[qb] as HTMLElement, qb);
   }
+
+  sortBtn.addEventListener('keydown', (e: KeyboardEvent) => {
+    var code = e.keyCode || e.which;
+    if (code === TV_KEYS.LEFT) { e.preventDefault(); e.stopPropagation(); host.focusNavRail(); }
+    else if (code === TV_KEYS.RIGHT) { e.preventDefault(); e.stopPropagation(); focusElement(catBtn); }
+    else if (code === TV_KEYS.UP) { e.preventDefault(); e.stopPropagation(); focusElement(reloadBtn); }
+    else if (code === TV_KEYS.DOWN) { e.preventDefault(); e.stopPropagation(); focusElement(qButtons[0] as HTMLElement); }
+  });
+  catBtn.addEventListener('keydown', (e: KeyboardEvent) => {
+    var code = e.keyCode || e.which;
+    if (code === TV_KEYS.LEFT) { e.preventDefault(); e.stopPropagation(); focusElement(sortBtn); }
+    else if (code === TV_KEYS.RIGHT) { e.preventDefault(); e.stopPropagation(); focusElement(reloadBtn); }
+    else if (code === TV_KEYS.UP) { e.preventDefault(); e.stopPropagation(); focusElement(reloadBtn); }
+    else if (code === TV_KEYS.DOWN) { e.preventDefault(); e.stopPropagation(); focusElement((qButtons[1] || qButtons[0]) as HTMLElement); }
+  });
+  reloadBtn.addEventListener('keydown', (e: KeyboardEvent) => {
+    var code = e.keyCode || e.which;
+    if (code === TV_KEYS.LEFT) { e.preventDefault(); e.stopPropagation(); focusElement(catBtn); }
+    else if (code === TV_KEYS.DOWN) { e.preventDefault(); e.stopPropagation(); focusElement(catBtn); }
+  });
 
   reloadBtn.addEventListener('click', () => renderVodCatalogScreen(host, series, true));
   applySortAndFilter(true);
@@ -2065,7 +2266,22 @@ export function renderFavouritesScreen(host: BrowseHost): void {
     },
     onLongPress: (ch, idx) => openChannelOptionsDialog(host, ch, () => renderFavouritesScreen(host), items, idx),
     onRight: (ch, idx) => openChannelOptionsDialog(host, ch, () => renderFavouritesScreen(host), items, idx),
-    onLeft: () => host.focusNavRail()
+    onLeft: () => host.focusNavRail(),
+    onTop: () => focusElement(document.getElementById('fav-sort'))
+  });
+
+  var favSortEl = document.getElementById('fav-sort')!;
+  favSortEl.addEventListener('keydown', (e: KeyboardEvent) => {
+    var code = e.keyCode || e.which;
+    if (code === TV_KEYS.LEFT) {
+      e.preventDefault();
+      e.stopPropagation();
+      host.focusNavRail();
+    } else if (code === TV_KEYS.DOWN && items.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      vList.focusIndex(vList.getFocusedIndex(), true);
+    }
   });
 
   vList.focusIndex(0, true);

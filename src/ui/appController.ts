@@ -24,6 +24,7 @@ import { PlayerOverlay } from './playerOverlay';
 import {
   focusElement,
   isBackKey,
+  isMultilineTextElement,
   isTextEditingElement,
   moveSpatialFocus,
   registerTizenKeys,
@@ -207,17 +208,23 @@ export class AppController {
         });
         btn.addEventListener('keydown', (e: KeyboardEvent) => {
           var code = e.keyCode || e.which;
-          if (code === TV_KEYS.DOWN && idx < btns.length - 1) {
+          if (code === TV_KEYS.DOWN) {
             e.preventDefault();
-            focusElement(btns[idx + 1] as HTMLElement);
-          } else if (code === TV_KEYS.UP && idx > 0) {
+            e.stopPropagation();
+            if (idx < btns.length - 1) focusElement(btns[idx + 1] as HTMLElement);
+          } else if (code === TV_KEYS.UP) {
             e.preventDefault();
-            focusElement(btns[idx - 1] as HTMLElement);
+            e.stopPropagation();
+            if (idx > 0) focusElement(btns[idx - 1] as HTMLElement);
+          } else if (code === TV_KEYS.LEFT) {
+            e.preventDefault();
+            e.stopPropagation();
           } else if (code === TV_KEYS.RIGHT) {
             e.preventDefault();
-            var contentFocus = this.contentEl.querySelector(
-              'button, input, textarea, [tabindex="0"]'
-            ) as HTMLElement | null;
+            e.stopPropagation();
+            var contentFocus =
+              (this.contentEl.querySelector('.cat-row.active') as HTMLElement) ||
+              (this.contentEl.querySelector('.cat-row, .action-row, .tv-input, .media-row, .tv-btn') as HTMLElement | null);
             focusElement(contentFocus);
           }
         });
@@ -398,6 +405,7 @@ export class AppController {
   }
 
   private wireGlobalKeyHandler(): void {
+    // Capture phase: only intercept hardware/player/Back/shortcut keys
     window.addEventListener(
       'keydown',
       (e: KeyboardEvent) => {
@@ -450,20 +458,82 @@ export class AppController {
           this.navigate('GUIDE');
           return;
         }
-
-        if (!e.defaultPrevented && !isTextEditingElement(document.activeElement)) {
-          if (code === TV_KEYS.LEFT) {
-            if (moveSpatialFocus(this.shellEl, 'left')) e.preventDefault();
-          } else if (code === TV_KEYS.RIGHT) {
-            if (moveSpatialFocus(this.shellEl, 'right')) e.preventDefault();
-          } else if (code === TV_KEYS.UP) {
-            if (moveSpatialFocus(this.shellEl, 'up')) e.preventDefault();
-          } else if (code === TV_KEYS.DOWN) {
-            if (moveSpatialFocus(this.shellEl, 'down')) e.preventDefault();
-          }
-        }
       },
       true
+    );
+
+    // Bubble phase: fallback spatial navigation ONLY within contentEl when local handlers didn't consume key
+    window.addEventListener(
+      'keydown',
+      (e: KeyboardEvent) => {
+        if (e.defaultPrevented || hasActiveModal() || this.playerOverlay.isActive()) return;
+        var active = document.activeElement as HTMLElement | null;
+        if (this.railEl.contains(active)) return;
+        if (!active || !this.contentEl.contains(active)) {
+          var codeRecover = e.keyCode || e.which;
+          if (
+            codeRecover === TV_KEYS.LEFT ||
+            codeRecover === TV_KEYS.RIGHT ||
+            codeRecover === TV_KEYS.UP ||
+            codeRecover === TV_KEYS.DOWN
+          ) {
+            e.preventDefault();
+            var fallback =
+              (this.contentEl.querySelector(
+                '.ch-row, .cat-row.active, .action-row, .tv-input, .media-row, .hero-btn, .tv-btn'
+              ) as HTMLElement | null) ||
+              (this.railEl.querySelector('.nav-item.active, .nav-item') as HTMLElement | null);
+            if (fallback) focusElement(fallback);
+          }
+          return;
+        }
+
+        if (isMultilineTextElement(active)) return;
+
+        var code = e.keyCode || e.which;
+        if (isTextEditingElement(active)) {
+          // Single-line input: let Left/Right move cursor unless ArrowLeft at caret 0; Up/Down exits input
+          if (code === TV_KEYS.RIGHT) return;
+          if (code === TV_KEYS.LEFT) {
+            try {
+              var inp = active as HTMLInputElement;
+              if (typeof inp.selectionStart === 'number' && inp.selectionStart > 0) return;
+            } catch (_e) {
+              return;
+            }
+          }
+        }
+
+        var scopeEl =
+          (active.closest('.sources-right') as HTMLElement) ||
+          (active.closest('.sources-left') as HTMLElement) ||
+          this.contentEl;
+
+        if (code === TV_KEYS.LEFT) {
+          e.preventDefault();
+          if (!moveSpatialFocus(scopeEl, 'left')) {
+            if (scopeEl.classList.contains('sources-right')) {
+              var leftPaneBtn = this.contentEl.querySelector('.sources-left .action-row') as HTMLElement | null;
+              if (leftPaneBtn) focusElement(leftPaneBtn);
+            } else {
+              this.focusNavRail();
+            }
+          }
+        } else if (code === TV_KEYS.RIGHT) {
+          e.preventDefault();
+          if (!moveSpatialFocus(scopeEl, 'right') && scopeEl.classList.contains('sources-left')) {
+            var rightBtn = this.contentEl.querySelector('.sources-right button, .sources-right input') as HTMLElement | null;
+            if (rightBtn) focusElement(rightBtn);
+          }
+        } else if (code === TV_KEYS.UP) {
+          e.preventDefault();
+          moveSpatialFocus(scopeEl, 'up');
+        } else if (code === TV_KEYS.DOWN) {
+          e.preventDefault();
+          moveSpatialFocus(scopeEl, 'down');
+        }
+      },
+      false
     );
 
     window.addEventListener('tizenhwkey', (e: Event) => {

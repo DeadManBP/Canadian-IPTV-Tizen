@@ -242,12 +242,7 @@ export function renderSourcesScreen(host: ManageHost): void {
       renderLeftList();
       renderEditor();
     });
-    newBtn.addEventListener('keydown', (e: KeyboardEvent) => {
-      if ((e.keyCode || e.which) === TV_KEYS.LEFT) {
-        e.preventDefault();
-        host.focusNavRail();
-      }
-    });
+    var leftButtons: HTMLElement[] = [newBtn];
     leftPane.appendChild(newBtn);
 
     for (var i = 0; i < playlists.length; i++) {
@@ -275,14 +270,40 @@ export function renderSourcesScreen(host: ManageHost): void {
           renderLeftList();
           renderEditor();
         });
-        btn.addEventListener('keydown', (e: KeyboardEvent) => {
-          if ((e.keyCode || e.which) === TV_KEYS.LEFT) {
-            e.preventDefault();
-            host.focusNavRail();
-          }
-        });
+        leftButtons.push(btn);
         leftPane.appendChild(btn);
       })(playlists[i]);
+    }
+
+    for (var li = 0; li < leftButtons.length; li++) {
+      ((lIdx: number, b: HTMLElement) => {
+        b.addEventListener('keydown', (e: KeyboardEvent) => {
+          var code = e.keyCode || e.which;
+          if (code === TV_KEYS.LEFT) {
+            e.preventDefault();
+            e.stopPropagation();
+            host.focusNavRail();
+          } else if (code === TV_KEYS.RIGHT) {
+            e.preventDefault();
+            e.stopPropagation();
+            focusElement(rightPane.querySelector('button, input') as HTMLElement);
+          } else if (code === TV_KEYS.UP) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (lIdx > 0) {
+              focusElement(leftButtons[lIdx - 1]);
+              leftButtons[lIdx - 1].scrollIntoView({ block: 'nearest' });
+            }
+          } else if (code === TV_KEYS.DOWN) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (lIdx < leftButtons.length - 1) {
+              focusElement(leftButtons[lIdx + 1]);
+              leftButtons[lIdx + 1].scrollIntoView({ block: 'nearest' });
+            }
+          }
+        });
+      })(li, leftButtons[li]);
     }
   };
 
@@ -821,8 +842,9 @@ function drawSettingsList(host: ManageHost): void {
     }
   ];
 
+  var settingBtns: HTMLElement[] = [];
   for (var i = 0; i < rows.length; i++) {
-    ((r: (typeof rows)[0]) => {
+    ((r: (typeof rows)[0], rIdx: number) => {
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'action-row';
@@ -836,13 +858,30 @@ function drawSettingsList(host: ManageHost): void {
         '</div>';
       btn.addEventListener('click', r.onSelect);
       btn.addEventListener('keydown', (e: KeyboardEvent) => {
-        if ((e.keyCode || e.which) === TV_KEYS.LEFT) {
+        var code = e.keyCode || e.which;
+        if (code === TV_KEYS.LEFT) {
           e.preventDefault();
+          e.stopPropagation();
           host.focusNavRail();
+        } else if (code === TV_KEYS.UP) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (rIdx > 0) {
+            focusElement(settingBtns[rIdx - 1]);
+            settingBtns[rIdx - 1].scrollIntoView({ block: 'nearest' });
+          }
+        } else if (code === TV_KEYS.DOWN) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (rIdx < settingBtns.length - 1) {
+            focusElement(settingBtns[rIdx + 1]);
+            settingBtns[rIdx + 1].scrollIntoView({ block: 'nearest' });
+          }
         }
       });
+      settingBtns.push(btn);
       wrap.appendChild(btn);
-    })(rows[i]);
+    })(rows[i], i);
   }
 
   host.contentEl.innerHTML = '';

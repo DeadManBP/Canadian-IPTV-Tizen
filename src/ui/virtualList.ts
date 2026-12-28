@@ -1,4 +1,4 @@
-import { attachLongPressOk, focusElement, TV_KEYS } from './remote';
+import { attachLongPressOk, focusNoScroll, TV_KEYS } from './remote';
 
 export interface VirtualListOptions<T> {
   container: HTMLElement;
@@ -11,6 +11,7 @@ export interface VirtualListOptions<T> {
   onLongPress?: (item: T, index: number) => void;
   onRight?: (item: T, index: number) => void;
   onLeft?: (item: T, index: number) => void;
+  onTop?: () => void;
   initialIndex?: number;
 }
 
@@ -61,7 +62,8 @@ export class VirtualList<T> {
     this.scrollToIndex(this.focusedIndex, false);
   }
 
-  public setItems(items: T[], focusIndex?: number): void {
+  public setItems(items: T[], focusIndex?: number, focusDom?: boolean): void {
+    var hadFocus = !!(document.activeElement && this.viewport.contains(document.activeElement));
     this.opts.items = items;
     this.spacer.style.height = items.length * this.opts.rowHeight + 'px';
     if (typeof focusIndex === 'number') {
@@ -71,7 +73,12 @@ export class VirtualList<T> {
     }
     this.startIdx = -1;
     this.endIdx = -1;
-    this.renderWindow(false);
+    var shouldFocus = typeof focusDom === 'boolean' ? focusDom : hadFocus;
+    if (shouldFocus && items.length > 0) {
+      this.scrollToIndex(this.focusedIndex, true);
+    } else {
+      this.renderWindow(false);
+    }
   }
 
   public refreshVisible(): void {
@@ -115,6 +122,8 @@ export class VirtualList<T> {
     if (total === 0) {
       this.windowHost.innerHTML = '';
       this.rowPool = [];
+      this.startIdx = -1;
+      this.endIdx = -1;
       return;
     }
 
@@ -129,6 +138,7 @@ export class VirtualList<T> {
       if (focusDom) this.focusRowAt(this.focusedIndex);
       return;
     }
+    var hadFocusInside = !!(document.activeElement && this.viewport.contains(document.activeElement));
     this.startIdx = nextStart;
     this.endIdx = nextEnd;
 
@@ -152,7 +162,10 @@ export class VirtualList<T> {
       this.windowHost.appendChild(rowEl);
     }
 
-    if (focusDom) {
+    if (
+      focusDom ||
+      (hadFocusInside && this.focusedIndex >= nextStart && this.focusedIndex <= nextEnd)
+    ) {
       this.focusRowAt(this.focusedIndex);
     }
   }
@@ -161,7 +174,7 @@ export class VirtualList<T> {
     for (var i = 0; i < this.rowPool.length; i++) {
       var btn = this.rowPool[i];
       if (Number(btn.dataset.vindex) === idx && btn.parentNode === this.windowHost) {
-        focusElement(btn);
+        focusNoScroll(btn);
         break;
       }
     }
@@ -198,7 +211,11 @@ export class VirtualList<T> {
       if (code === TV_KEYS.UP) {
         e.preventDefault();
         e.stopPropagation();
-        if (idx > 0) this.focusIndex(idx - 1, true);
+        if (idx > 0) {
+          this.focusIndex(idx - 1, true);
+        } else if (this.opts.onTop) {
+          this.opts.onTop();
+        }
       } else if (code === TV_KEYS.DOWN) {
         e.preventDefault();
         e.stopPropagation();
