@@ -871,6 +871,28 @@ body.player-active #av-player {
   padding-right: 6px;
 }
 
+.search-group .media-row {
+  margin-bottom: 10px;
+}
+
+.search-expand-row {
+  background: #13171e;
+  border-style: dashed;
+}
+
+.search-opt-hint {
+  font-size: 16px;
+  font-weight: 800;
+  color: #9da7b5;
+  margin-left: 12px;
+  flex-shrink: 0;
+}
+
+.media-row:focus .search-opt-hint,
+.media-row.is-focused .search-opt-hint {
+  color: #f5f7fa;
+}
+
 .search-shelf {
   display: flex;
   flex-direction: row;

@@ -36,17 +36,19 @@ import {
   VodSortMode
 } from '../types';
 import { showConfirm, showMenu, showMessage, showToast } from './dialogs';
-import { attachLongPressOk, focusElement, moveSpatialFocus, TV_KEYS } from './remote';
+import { attachLongPressOk, focusElement, isLeftKey, isRightKey, moveSpatialFocus, TV_KEYS } from './remote';
 import { VirtualList } from './virtualList';
 
 var savedSearchQuery = '';
 var savedSearchScope = 'ALL';
 var savedSearchFocusKey = '';
+var savedExpandedGroups: Record<string, boolean> = {};
 
 export function clearSavedSearchState(): void {
   savedSearchQuery = '';
   savedSearchScope = 'ALL';
   savedSearchFocusKey = '';
+  savedExpandedGroups = {};
 }
 
 export interface BrowseHost {
@@ -400,7 +402,7 @@ export function renderSearchScreen(host: BrowseHost): void {
   header.className = 'page-header';
   header.innerHTML =
     '<div><div class="page-section-tag">SEARCH</div><div class="page-heading">Search Channels & On Demand</div>' +
-    '<div class="page-subtitle">Grouped by TV Shows, Movies, Channels & Programmes • ◂ ▸ browse • Hold OK or Info for options</div></div>';
+    '<div class="page-subtitle">Grouped like TiviMate (TV Shows → Movies → Channels) • Press ▸ or Hold OK for My List & options</div></div>';
   wrap.appendChild(header);
 
   var scopeRow = document.createElement('div');
@@ -446,6 +448,20 @@ export function renderSearchScreen(host: BrowseHost): void {
 
   var vodMoviesCache: VodCatalog | null = null;
   var vodSeriesCache: VodCatalog | null = null;
+  var scopeBtnMap: Record<string, HTMLButtonElement> = {};
+
+  var syncScopeCounts = (counts?: Record<string, number>) => {
+    for (var s = 0; s < scopes.length; s++) {
+      var scId = scopes[s];
+      var b = scopeBtnMap[scId];
+      if (!b) continue;
+      if (counts && typeof counts[scId] === 'number') {
+        b.textContent = scId + ' (' + counts[scId] + ')';
+      } else {
+        b.textContent = scId;
+      }
+    }
+  };
 
   var focusActiveScope = () => {
     var activeBtn = (scopeRow.querySelector('.tv-btn.active') ||
@@ -453,25 +469,26 @@ export function renderSearchScreen(host: BrowseHost): void {
     focusElement(activeBtn);
   };
 
-  var scrollGroupAndCard = (groupEl: HTMLElement | null, cardEl: HTMLElement) => {
-    if (groupEl && typeof groupEl.scrollIntoView === 'function') {
+  var scrollGroupHeaderAndRow = (headerEl: HTMLElement | null, rowEl: HTMLElement) => {
+    if (headerEl && typeof headerEl.scrollIntoView === 'function') {
       try {
-        groupEl.scrollIntoView({ block: 'nearest' });
+        headerEl.scrollIntoView({ block: 'nearest' });
       } catch (_e1) {
-        groupEl.scrollIntoView(false);
+        headerEl.scrollIntoView(false);
       }
     }
-    if (typeof cardEl.scrollIntoView === 'function') {
+    if (typeof rowEl.scrollIntoView === 'function') {
       try {
-        cardEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        rowEl.scrollIntoView({ block: 'nearest' });
       } catch (_e2) {
-        cardEl.scrollIntoView(false);
+        rowEl.scrollIntoView(false);
       }
     }
   };
 
   var renderScopes = (preserveFocus?: boolean) => {
     scopeRow.innerHTML = '';
+    scopeBtnMap = {};
     var scopeBtns: HTMLElement[] = [];
     for (var i = 0; i < scopes.length; i++) {
       ((sc: string, sIdx: number) => {
@@ -488,12 +505,12 @@ export function renderSearchScreen(host: BrowseHost): void {
         });
         btn.addEventListener('keydown', (e: KeyboardEvent) => {
           var code = e.keyCode || e.which;
-          if (code === TV_KEYS.LEFT) {
+          if (isLeftKey(e)) {
             e.preventDefault();
             e.stopPropagation();
             if (sIdx > 0) focusElement(scopeBtns[sIdx - 1]);
             else host.focusNavRail();
-          } else if (code === TV_KEYS.RIGHT) {
+          } else if (isRightKey(e)) {
             e.preventDefault();
             e.stopPropagation();
             if (sIdx < scopeBtns.length - 1) focusElement(scopeBtns[sIdx + 1]);
@@ -503,6 +520,7 @@ export function renderSearchScreen(host: BrowseHost): void {
             focusElement(inp);
           }
         });
+        scopeBtnMap[sc] = btn;
         scopeBtns.push(btn);
         scopeRow.appendChild(btn);
       })(scopes[i], i);
@@ -520,6 +538,7 @@ export function renderSearchScreen(host: BrowseHost): void {
     if (!queryText) {
       savedSearchQuery = '';
       savedSearchFocusKey = '';
+      syncScopeCounts();
       statusLine.textContent = 'Enter a keyword above to search.';
       resultsHost.innerHTML = '';
       return;
@@ -592,20 +611,11 @@ export function renderSearchScreen(host: BrowseHost): void {
       score: number;
     }
 
-    interface SearchGroup {
-      key: string;
-      title: string;
-      scopeId: string;
-      totalCount: number;
-      hits: SearchHit[];
-    }
-
     var seriesHits: SearchHit[] = [];
     var movieHits: SearchHit[] = [];
     var channelHits: SearchHit[] = [];
     var programmeHits: SearchHit[] = [];
     var freeHits: SearchHit[] = [];
-    var perGroupLimit = scope === 'ALL' ? 60 : 250;
 
     if (vodAvailable && (scope === 'ALL' || scope === 'TV SHOWS') && vodSeriesCache) {
       for (var sri = 0; sri < vodSeriesCache.items.length; sri++) {
@@ -723,51 +733,86 @@ export function renderSearchScreen(host: BrowseHost): void {
     var totalFree = freeHits.length;
     var totalMatches = totalSeries + totalMovies + totalChannels + totalProgrammes + totalFree;
 
-    var groups: SearchGroup[] = [];
+    var GROUP_PREVIEW_LIMIT = 6;
+    var visibleCapFor = (groupKey: string) =>
+      scope !== 'ALL' || !!savedExpandedGroups[groupKey] ? 250 : GROUP_PREVIEW_LIMIT;
+
+    interface SearchSectionDef {
+      key: string;
+      title: string;
+      plainLabel: string;
+      totalCount: number;
+      hits: SearchHit[];
+      nextHit?: SearchHit;
+    }
+
+    var groups: SearchSectionDef[] = [];
     if (seriesHits.length > 0) {
+      var sCap = visibleCapFor('TV_SHOWS');
       groups.push({
         key: 'TV_SHOWS',
         title: '📺  TV Shows',
-        scopeId: 'TV SHOWS',
+        plainLabel: 'TV Shows',
         totalCount: totalSeries,
-        hits: seriesHits.slice(0, perGroupLimit)
+        hits: seriesHits.slice(0, sCap),
+        nextHit: seriesHits[sCap]
       });
     }
     if (movieHits.length > 0) {
+      var mCap = visibleCapFor('MOVIES');
       groups.push({
         key: 'MOVIES',
         title: '🎬  Movies',
-        scopeId: 'MOVIES',
+        plainLabel: 'Movies',
         totalCount: totalMovies,
-        hits: movieHits.slice(0, perGroupLimit)
+        hits: movieHits.slice(0, mCap),
+        nextHit: movieHits[mCap]
       });
     }
     if (channelHits.length > 0) {
+      var cCap = visibleCapFor('CHANNELS');
       groups.push({
         key: 'CHANNELS',
         title: '📡  Channels',
-        scopeId: 'CHANNELS',
+        plainLabel: 'Channels',
         totalCount: totalChannels,
-        hits: channelHits.slice(0, perGroupLimit)
+        hits: channelHits.slice(0, cCap),
+        nextHit: channelHits[cCap]
       });
     }
     if (programmeHits.length > 0) {
+      var pCap = visibleCapFor('PROGRAMMES');
       groups.push({
         key: 'PROGRAMMES',
         title: '🕒  TV Guide Programmes',
-        scopeId: 'CHANNELS',
+        plainLabel: 'Programmes',
         totalCount: totalProgrammes,
-        hits: programmeHits.slice(0, perGroupLimit)
+        hits: programmeHits.slice(0, pCap),
+        nextHit: programmeHits[pCap]
       });
     }
     if (freeHits.length > 0) {
+      var fCap = visibleCapFor('FREE_TV');
       groups.push({
         key: 'FREE_TV',
         title: '🛰  Free TV',
-        scopeId: 'FREE TV',
+        plainLabel: 'Free TV channels',
         totalCount: totalFree,
-        hits: freeHits.slice(0, perGroupLimit)
+        hits: freeHits.slice(0, fCap),
+        nextHit: freeHits[fCap]
       });
+    }
+
+    if (scope === 'ALL') {
+      syncScopeCounts({
+        ALL: totalMatches,
+        'TV SHOWS': totalSeries,
+        MOVIES: totalMovies,
+        CHANNELS: totalChannels + totalProgrammes,
+        'FREE TV': totalFree
+      });
+    } else {
+      syncScopeCounts();
     }
 
     statusLine.textContent =
@@ -793,79 +838,50 @@ export function renderSearchScreen(host: BrowseHost): void {
       return;
     }
 
-    var groupEls: HTMLElement[] = [];
-    var shelves: HTMLElement[][] = [];
-    var sectionFocusCol: number[] = [];
-    var restoreTarget: { card: HTMLElement; groupEl: HTMLElement; gIdx: number; cIdx: number } | null = null;
+    var selectableRows: Array<{ el: HTMLElement; headerEl: HTMLElement | null }> = [];
+    var restoreItem: { el: HTMLElement; headerEl: HTMLElement | null } | null = null;
 
-    var bindShelfCardNav = (
-      cardEl: HTMLElement,
-      gIdx: number,
-      cIdx: number,
-      groupEl: HTMLElement,
-      onRightOpts?: () => void
+    var bindSearchRowNav = (
+      rowEl: HTMLElement,
+      rowIdx: number,
+      sectionHeader: HTMLElement | null,
+      onOptions?: () => void
     ) => {
-      cardEl.addEventListener('focus', () => {
-        sectionFocusCol[gIdx] = cIdx;
-      });
-      cardEl.addEventListener('keydown', (e: KeyboardEvent) => {
+      rowEl.addEventListener('keydown', (e: KeyboardEvent) => {
         var code = e.keyCode || e.which;
-        var rowCards = shelves[gIdx] || [];
-        if (code === TV_KEYS.LEFT) {
+        if (code === TV_KEYS.UP) {
           e.preventDefault();
           e.stopPropagation();
-          if (cIdx > 0) {
-            sectionFocusCol[gIdx] = cIdx - 1;
-            focusElement(rowCards[cIdx - 1]);
-            scrollGroupAndCard(groupEl, rowCards[cIdx - 1]);
-          } else {
-            host.focusNavRail();
-          }
-        } else if (code === TV_KEYS.RIGHT) {
-          e.preventDefault();
-          e.stopPropagation();
-          if (cIdx < rowCards.length - 1) {
-            sectionFocusCol[gIdx] = cIdx + 1;
-            focusElement(rowCards[cIdx + 1]);
-            scrollGroupAndCard(groupEl, rowCards[cIdx + 1]);
-          }
-        } else if (code === TV_KEYS.DOWN) {
-          e.preventDefault();
-          e.stopPropagation();
-          if (gIdx < shelves.length - 1) {
-            var nextShelf = shelves[gIdx + 1];
-            var nextCol = Math.min(sectionFocusCol[gIdx + 1] || 0, nextShelf.length - 1);
-            var nextCard = nextShelf[nextCol];
-            if (nextCard) {
-              focusElement(nextCard);
-              scrollGroupAndCard(groupEls[gIdx + 1], nextCard);
-            }
-          }
-        } else if (code === TV_KEYS.UP) {
-          e.preventDefault();
-          e.stopPropagation();
-          if (gIdx > 0) {
-            var prevShelf = shelves[gIdx - 1];
-            var prevCol = Math.min(sectionFocusCol[gIdx - 1] || 0, prevShelf.length - 1);
-            var prevCard = prevShelf[prevCol];
-            if (prevCard) {
-              focusElement(prevCard);
-              scrollGroupAndCard(groupEls[gIdx - 1], prevCard);
-            }
+          if (rowIdx > 0) {
+            var prev = selectableRows[rowIdx - 1];
+            focusElement(prev.el);
+            scrollGroupHeaderAndRow(prev.headerEl, prev.el);
           } else {
             focusElement(inp);
             wrap.scrollTop = 0;
           }
-        } else if (code === TV_KEYS.INFO && onRightOpts) {
+        } else if (code === TV_KEYS.DOWN) {
           e.preventDefault();
           e.stopPropagation();
-          onRightOpts();
+          if (rowIdx < selectableRows.length - 1) {
+            var next = selectableRows[rowIdx + 1];
+            focusElement(next.el);
+            scrollGroupHeaderAndRow(next.headerEl, next.el);
+          }
+        } else if (isLeftKey(e)) {
+          e.preventDefault();
+          e.stopPropagation();
+          host.focusNavRail();
+        } else if ((isRightKey(e) || code === TV_KEYS.INFO) && onOptions) {
+          e.preventDefault();
+          e.stopPropagation();
+          onOptions();
         }
       });
     };
 
     for (var gi = 0; gi < groups.length; gi++) {
-      ((g: SearchGroup, gIdx: number) => {
+      ((g: SearchSectionDef, gIdx: number) => {
         var groupEl = document.createElement('div');
         groupEl.className = 'search-group';
         groupEl.setAttribute('data-search-group', g.key);
@@ -895,131 +911,46 @@ export function renderSearchScreen(host: BrowseHost): void {
 
         var gHint = document.createElement('div');
         gHint.className = 'search-group-hint';
-        gHint.textContent = gIdx === 0 ? '◂ ▸ Browse • ▴ ▾ Sections • Hold OK: Options' : '';
+        gHint.textContent = gIdx === 0 ? '▸ or Hold OK: My List & Options' : '';
 
         gHead.appendChild(gTitleRow);
         gHead.appendChild(gHint);
         groupEl.appendChild(gHead);
 
-        var shelf = document.createElement('div');
-        shelf.className = 'search-shelf';
-        groupEl.appendChild(shelf);
-
-        var groupCards: HTMLElement[] = [];
-        shelves.push(groupCards);
-        sectionFocusCol.push(0);
-        groupEls.push(groupEl);
-
         for (var hi = 0; hi < g.hits.length; hi++) {
-          ((h: SearchHit, cIdx: number) => {
+          ((h: SearchHit, itemInGroupIdx: number) => {
             var hitKey = (g.key === 'PROGRAMMES' ? 'PROG:' : h.kind + ':') + h.urlOrId;
-            var isChannelLayout = h.kind === 'LIVE' || h.kind === 'FREE';
+            var row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'media-row';
+            row.setAttribute('data-search-key', hitKey);
+            row.appendChild(makeLogoElement(h.name, h.logo, true));
 
-            var card = document.createElement('button');
-            card.type = 'button';
-            card.className = 'search-card' + (isChannelLayout ? ' channel' : '');
-            card.setAttribute('data-search-key', hitKey);
-
-            var favBadge: HTMLElement;
-            if (isChannelLayout) {
-              var chTop = document.createElement('div');
-              chTop.className = 'search-card-ch-top';
-              chTop.appendChild(makeLogoElement(h.name, h.logo, true));
-
-              var chInfo = document.createElement('div');
-              chInfo.className = 'search-card-ch-info';
-
-              var chTitle = document.createElement('div');
-              chTitle.className = 'search-card-title';
-              chTitle.textContent = h.displayTitle || h.name;
-              chInfo.appendChild(chTitle);
-
-              var chSub = document.createElement('div');
-              chSub.className = 'search-card-sub';
-              chSub.textContent = h.sub;
-              chInfo.appendChild(chSub);
-
-              chTop.appendChild(chInfo);
-              card.appendChild(chTop);
-
-              var chFoot = document.createElement('div');
-              chFoot.className = 'search-card-foot';
-
-              var chBadge = document.createElement('div');
-              chBadge.className = 'search-card-badge';
-              chBadge.textContent = h.badgeLabel || '▶ PLAY';
-              chFoot.appendChild(chBadge);
-
-              favBadge = document.createElement('div');
-              favBadge.className = 'search-card-rating';
-              favBadge.textContent = '★ MY LIST';
-              chFoot.appendChild(favBadge);
-
-              card.appendChild(chFoot);
-            } else {
-              var thumb = document.createElement('div');
-              thumb.className = 'search-card-thumb';
-              var initialsSpan = document.createElement('span');
-              initialsSpan.textContent = channelInitials(h.name);
-              thumb.appendChild(initialsSpan);
-
-              if (h.logo && /^https?:\/\//i.test(h.logo)) {
-                var posterImg = document.createElement('img');
-                posterImg.alt = '';
-                posterImg.loading = 'lazy';
-                posterImg.src = h.logo;
-                posterImg.onerror = () => {
-                  if (posterImg.parentNode) posterImg.parentNode.removeChild(posterImg);
-                };
-                posterImg.onload = () => {
-                  initialsSpan.style.display = 'none';
-                  thumb.insertBefore(posterImg, thumb.firstChild);
-                };
-              }
-
-              var typePill = document.createElement('div');
-              typePill.className = 'search-card-pill';
-              typePill.textContent = h.kind === 'SERIES' ? 'TV SHOW' : 'MOVIE';
-              thumb.appendChild(typePill);
-
-              favBadge = document.createElement('div');
-              favBadge.className = 'search-card-fav';
-              favBadge.textContent = '★';
-              thumb.appendChild(favBadge);
-
-              card.appendChild(thumb);
-
-              var vodTitle = document.createElement('div');
-              vodTitle.className = 'search-card-title';
-              vodTitle.textContent = h.name;
-              card.appendChild(vodTitle);
-
-              var vodSub = document.createElement('div');
-              vodSub.className = 'search-card-sub';
-              vodSub.textContent = h.sub;
-              card.appendChild(vodSub);
-
-              var vodFoot = document.createElement('div');
-              vodFoot.className = 'search-card-foot';
-
-              var vodBadge = document.createElement('div');
-              vodBadge.className = 'search-card-badge';
-              vodBadge.textContent = h.badgeLabel || (h.kind === 'SERIES' ? 'SEASONS ▸' : '▶ PLAY');
-              vodFoot.appendChild(vodBadge);
-
-              if (h.rating) {
-                var rateEl = document.createElement('div');
-                rateEl.className = 'search-card-rating';
-                rateEl.textContent = '★ ' + h.rating;
-                vodFoot.appendChild(rateEl);
-              }
-              card.appendChild(vodFoot);
-            }
-
-            var syncCardFavUi = () => {
-              favBadge.style.display = host.storage.isFavourite(h.name) ? '' : 'none';
+            var info = document.createElement('div');
+            info.className = 'media-info';
+            var titleEl = document.createElement('div');
+            titleEl.className = 'media-title';
+            var syncRowFavUi = () => {
+              titleEl.textContent = (h.displayTitle || h.name) + (host.storage.isFavourite(h.name) ? '  ★' : '');
             };
-            syncCardFavUi();
+            syncRowFavUi();
+
+            var subEl = document.createElement('div');
+            subEl.className = 'media-sub';
+            subEl.textContent = h.sub + (h.rating ? ' • ★ ' + h.rating : '');
+            info.appendChild(titleEl);
+            info.appendChild(subEl);
+            row.appendChild(info);
+
+            var badge = document.createElement('div');
+            badge.className = 'action-row-badge';
+            badge.textContent = h.badgeLabel || (h.kind === 'SERIES' ? 'SEASONS ▸' : '▶ PLAY');
+            row.appendChild(badge);
+
+            var optHint = document.createElement('div');
+            optHint.className = 'search-opt-hint';
+            optHint.textContent = '▸ Options';
+            row.appendChild(optHint);
 
             var saveSearchCursor = () => {
               savedSearchQuery = inp.value.trim() || queryText;
@@ -1063,7 +994,7 @@ export function renderSearchScreen(host: BrowseHost): void {
                       { logoUrl: h.logo, streamId: h.urlOrId, sourceLabel: 'TV Show' },
                       !isFavSeries
                     );
-                    syncCardFavUi();
+                    syncRowFavUi();
                     showToast(isFavSeries ? 'Removed from My List' : 'Added to My List ★');
                   }
                 });
@@ -1084,7 +1015,7 @@ export function renderSearchScreen(host: BrowseHost): void {
                       { logoUrl: h.logo, streamId: h.streamId || '', sourceLabel: 'Movie' },
                       !isFavMovie
                     );
-                    syncCardFavUi();
+                    syncRowFavUi();
                     showToast(isFavMovie ? 'Removed from My List' : 'Added to My List ★');
                   }
                 });
@@ -1100,61 +1031,69 @@ export function renderSearchScreen(host: BrowseHost): void {
                 epgChannelId: '',
                 sourceLabel: h.sub
               };
-              openChannelOptionsDialog(host, chObj, syncCardFavUi, undefined, undefined, 'SEARCH');
+              openChannelOptionsDialog(host, chObj, syncRowFavUi, undefined, undefined, 'SEARCH');
             };
 
-            attachLongPressOk(card, openHit, openSearchHitOptions);
-            bindShelfCardNav(card, gIdx, cIdx, groupEl, openSearchHitOptions);
+            var rowHdr = itemInGroupIdx === 0 ? gHead : null;
+            var rIdx = selectableRows.length;
+            attachLongPressOk(row, openHit, openSearchHitOptions);
+            bindSearchRowNav(row, rIdx, rowHdr, openSearchHitOptions);
 
+            var entryObj = { el: row, headerEl: rowHdr };
             if (savedSearchFocusKey && hitKey === savedSearchFocusKey) {
-              restoreTarget = { card: card, groupEl: groupEl, gIdx: gIdx, cIdx: cIdx };
+              restoreItem = entryObj;
             }
-            groupCards.push(card);
-            shelf.appendChild(card);
+            selectableRows.push(entryObj);
+            groupEl.appendChild(row);
           })(g.hits[hi], hi);
         }
 
         if (g.totalCount > g.hits.length && scope === 'ALL') {
-          var moreCard = document.createElement('button');
-          moreCard.type = 'button';
-          moreCard.className = 'search-card' + (g.key === 'CHANNELS' || g.key === 'PROGRAMMES' || g.key === 'FREE_TV' ? ' channel' : '');
-          moreCard.innerHTML =
-            '<div class="search-card-title">See All ' +
+          var expandRow = document.createElement('button');
+          expandRow.type = 'button';
+          expandRow.className = 'media-row search-expand-row';
+          expandRow.setAttribute('data-search-expand', g.key);
+          expandRow.innerHTML =
+            '<div class="media-info"><div class="media-title">＋  Show all ' +
             g.totalCount +
-            ' ▸</div><div class="search-card-sub">Filter to ' +
-            escapeHtml(g.scopeId) +
-            ' to view up to 250</div><div class="search-card-foot"><div class="search-card-badge">VIEW ALL</div></div>';
-          moreCard.addEventListener('click', () => {
-            activeScope = g.scopeId;
-            savedSearchScope = g.scopeId;
-            savedSearchFocusKey = '';
-            renderScopes(false);
-            runSearch('first');
+            ' ' +
+            escapeHtml(g.plainLabel) +
+            '</div><div class="media-sub">' +
+            (g.totalCount - g.hits.length) +
+            ' more matches available in ' +
+            escapeHtml(g.plainLabel) +
+            '</div></div><div class="action-row-badge">EXPAND ▾</div>';
+          expandRow.addEventListener('click', () => {
+            savedExpandedGroups[g.key] = true;
+            if (g.nextHit) {
+              savedSearchFocusKey =
+                (g.key === 'PROGRAMMES' ? 'PROG:' : g.nextHit.kind + ':') + g.nextHit.urlOrId;
+            }
+            runSearch('restore');
           });
-          bindShelfCardNav(moreCard, gIdx, groupCards.length, groupEl);
-          groupCards.push(moreCard);
-          shelf.appendChild(moreCard);
+          var expIdx = selectableRows.length;
+          bindSearchRowNav(expandRow, expIdx, null);
+          selectableRows.push({ el: expandRow, headerEl: null });
+          groupEl.appendChild(expandRow);
         }
 
         resultsHost.appendChild(groupEl);
       })(groups[gi], gi);
     }
 
-    if (focusMode === 'first' && shelves.length > 0 && shelves[0].length > 0) {
+    if (focusMode === 'first' && selectableRows.length > 0) {
       if (document.activeElement === inp) inp.blur();
-      var firstCard = shelves[0][0];
-      focusElement(firstCard);
-      scrollGroupAndCard(groupEls[0], firstCard);
+      focusElement(selectableRows[0].el);
+      scrollGroupHeaderAndRow(selectableRows[0].headerEl, selectableRows[0].el);
     } else if (focusMode === 'restore') {
-      if (restoreTarget) {
-        sectionFocusCol[restoreTarget.gIdx] = restoreTarget.cIdx;
+      if (restoreItem) {
         if (document.activeElement === inp) inp.blur();
-        focusElement(restoreTarget.card);
-        scrollGroupAndCard(restoreTarget.groupEl, restoreTarget.card);
-      } else if (shelves.length > 0 && shelves[0].length > 0) {
+        focusElement(restoreItem.el);
+        scrollGroupHeaderAndRow(restoreItem.headerEl, restoreItem.el);
+      } else if (selectableRows.length > 0) {
         if (document.activeElement === inp) inp.blur();
-        focusElement(shelves[0][0]);
-        scrollGroupAndCard(groupEls[0], shelves[0][0]);
+        focusElement(selectableRows[0].el);
+        scrollGroupHeaderAndRow(selectableRows[0].headerEl, selectableRows[0].el);
       } else {
         focusElement(inp);
       }
@@ -1171,6 +1110,7 @@ export function renderSearchScreen(host: BrowseHost): void {
     if (!inp.value.trim()) {
       searchSeq++;
       savedSearchQuery = '';
+      syncScopeCounts();
       statusLine.textContent = 'Enter a keyword above to search.';
       resultsHost.innerHTML = '';
       return;
@@ -1202,12 +1142,12 @@ export function renderSearchScreen(host: BrowseHost): void {
       e.preventDefault();
       e.stopPropagation();
       runSearch('first');
-    } else if (code === TV_KEYS.LEFT) {
+    } else if (isLeftKey(e)) {
       e.preventDefault();
       e.stopPropagation();
       inp.blur();
       host.focusNavRail();
-    } else if (code === TV_KEYS.RIGHT) {
+    } else if (isRightKey(e)) {
       e.preventDefault();
       e.stopPropagation();
       inp.blur();
@@ -1215,7 +1155,7 @@ export function renderSearchScreen(host: BrowseHost): void {
     } else if (code === TV_KEYS.DOWN) {
       e.preventDefault();
       e.stopPropagation();
-      var firstRes = resultsHost.querySelector('.search-card, .media-row') as HTMLElement | null;
+      var firstRes = resultsHost.querySelector('.media-row') as HTMLElement | null;
       inp.blur();
       if (firstRes) focusElement(firstRes);
       else focusElement(goBtn);
@@ -1228,23 +1168,23 @@ export function renderSearchScreen(host: BrowseHost): void {
   });
   goBtn.addEventListener('keydown', (e: KeyboardEvent) => {
     var code = e.keyCode || e.which;
-    if (code === TV_KEYS.LEFT) { e.preventDefault(); e.stopPropagation(); focusElement(inp); }
-    else if (code === TV_KEYS.RIGHT) { e.preventDefault(); e.stopPropagation(); focusElement(clearBtn); }
+    if (isLeftKey(e)) { e.preventDefault(); e.stopPropagation(); focusElement(inp); }
+    else if (isRightKey(e)) { e.preventDefault(); e.stopPropagation(); focusElement(clearBtn); }
     else if (code === TV_KEYS.UP) { e.preventDefault(); e.stopPropagation(); focusActiveScope(); }
     else if (code === TV_KEYS.DOWN) {
       e.preventDefault();
       e.stopPropagation();
-      focusElement((resultsHost.querySelector('.search-card, .media-row') as HTMLElement | null) || goBtn);
+      focusElement((resultsHost.querySelector('.media-row') as HTMLElement | null) || goBtn);
     }
   });
   clearBtn.addEventListener('keydown', (e: KeyboardEvent) => {
     var code = e.keyCode || e.which;
-    if (code === TV_KEYS.LEFT) { e.preventDefault(); e.stopPropagation(); focusElement(goBtn); }
+    if (isLeftKey(e)) { e.preventDefault(); e.stopPropagation(); focusElement(goBtn); }
     else if (code === TV_KEYS.UP) { e.preventDefault(); e.stopPropagation(); focusActiveScope(); }
     else if (code === TV_KEYS.DOWN) {
       e.preventDefault();
       e.stopPropagation();
-      focusElement((resultsHost.querySelector('.search-card, .media-row') as HTMLElement | null) || clearBtn);
+      focusElement((resultsHost.querySelector('.media-row') as HTMLElement | null) || clearBtn);
     }
   });
 
@@ -3146,11 +3086,11 @@ export async function openSeriesDetailScreen(
               focusElement(epRows[idx + 1]);
               epRows[idx + 1].scrollIntoView({ block: 'nearest' });
             }
-          } else if (code === TV_KEYS.LEFT) {
+          } else if (isLeftKey(e)) {
             e.preventDefault();
             e.stopPropagation();
             host.focusNavRail();
-          } else if (code === TV_KEYS.RIGHT || code === TV_KEYS.INFO) {
+          } else if (isRightKey(e) || code === TV_KEYS.INFO) {
             e.preventDefault();
             e.stopPropagation();
             openEpOptions();

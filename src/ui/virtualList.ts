@@ -1,4 +1,4 @@
-import { attachLongPressOk, focusNoScroll, TV_KEYS } from './remote';
+import { attachLongPressOk, focusNoScroll, isLeftKey, isRightKey, TV_KEYS } from './remote';
 
 export interface VirtualListOptions<T> {
   container: HTMLElement;
@@ -220,11 +220,11 @@ export class VirtualList<T> {
         e.preventDefault();
         e.stopPropagation();
         if (idx < this.opts.items.length - 1) this.focusIndex(idx + 1, true);
-      } else if (code === TV_KEYS.RIGHT && this.opts.onRight) {
+      } else if (isRightKey(e) && this.opts.onRight) {
         e.preventDefault();
         e.stopPropagation();
         if (this.opts.items[idx]) this.opts.onRight(this.opts.items[idx], idx);
-      } else if (code === TV_KEYS.LEFT && this.opts.onLeft) {
+      } else if (isLeftKey(e) && this.opts.onLeft) {
         e.preventDefault();
         e.stopPropagation();
         if (this.opts.items[idx]) this.opts.onLeft(this.opts.items[idx], idx);

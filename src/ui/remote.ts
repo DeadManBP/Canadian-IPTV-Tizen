@@ -230,6 +230,16 @@ export function moveSpatialFocus(
   return false;
 }
 
+export function isLeftKey(e: KeyboardEvent): boolean {
+  var code = e.keyCode || e.which;
+  return code === TV_KEYS.LEFT || code === 21 || e.key === 'ArrowLeft' || e.key === 'Left';
+}
+
+export function isRightKey(e: KeyboardEvent): boolean {
+  var code = e.keyCode || e.which;
+  return code === TV_KEYS.RIGHT || code === 22 || e.key === 'ArrowRight' || e.key === 'Right';
+}
+
 export function isConfirmKey(e: KeyboardEvent): boolean {
   var code = e.keyCode || e.which;
   return (
