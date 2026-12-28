@@ -1,0 +1,79 @@
+name: Build Samsung Tizen WGT
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-tizen:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+          node node_modules/esbuild/install.js || true
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build Chromium 69 Tizen WGT package
+        run: |
+          VERSION="0.1.${GITHUB_RUN_NUMBER}"
+          node scripts/build.mjs --wgt --version "${VERSION}"
+          npm run verify:m69
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "TAG=v${VERSION}" >> "$GITHUB_ENV"
+
+      - name: Generate version.json and checksums
+        run: |
+          SHA256=$(sha256sum Canadian-IPTV-tizen.wgt | awk '{print $1}')
+          echo "SHA256=${SHA256}" >> "$GITHUB_ENV"
+          cat > version.json <<EOF
+          {
+            "version": "${VERSION}",
+            "tag": "${TAG}",
+            "asset": "Canadian-IPTV-tizen.wgt",
+            "downloadUrl": "https://github.com/${{ github.repository }}/releases/download/${TAG}/Canadian-IPTV-tizen.wgt",
+            "sha256": "${SHA256}",
+            "minTizen": "5.0"
+          }
+          EOF
+          cat version.json
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Canadian-IPTV-tizen-wgt
+          path: |
+            Canadian-IPTV-tizen.wgt
+            version.json
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          NOTES="Automated Tizen 5.0+ (Chromium 69) WGT build \`${TAG}\`
+          - SHA-256: \`${SHA256}\`
+          - Install or update directly via **Apps2Samsung** (add \`${{ github.repository }}\` as a repository source or load \`Canadian-IPTV-tizen.wgt\` manually)."
+          gh release create "${TAG}" \
+            Canadian-IPTV-tizen.wgt \
+            version.json \
+            --title "Canadian IPTV Tizen ${TAG}" \
+            --notes "${NOTES}"

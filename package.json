@@ -1,0 +1,16 @@
+{
+  "name": "canadian-iptv-tizen",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Canadian IPTV client for Samsung Tizen TV (Tizen 5.0+ / Chromium 69+)",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "build:wgt": "node scripts/build.mjs --wgt",
+    "verify:m69": "node scripts/verify-m69.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.2"
+  }
+}
