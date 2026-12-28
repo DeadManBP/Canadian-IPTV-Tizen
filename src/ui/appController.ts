@@ -515,12 +515,19 @@ export class AppController {
 
         var code = e.keyCode || e.which;
         if (isTextEditingElement(active)) {
-          // Single-line input: let Left/Right move cursor unless ArrowLeft at caret 0; Up/Down exits input
-          if (code === TV_KEYS.RIGHT) return;
+          // Single-line input: let Left/Right move cursor unless at text boundary; Up/Down exits input
+          var textInp = active as HTMLInputElement;
+          if (code === TV_KEYS.RIGHT) {
+            try {
+              var len = (textInp.value || '').length;
+              if (typeof textInp.selectionStart === 'number' && textInp.selectionStart < len) return;
+            } catch (_e) {
+              return;
+            }
+          }
           if (code === TV_KEYS.LEFT) {
             try {
-              var inp = active as HTMLInputElement;
-              if (typeof inp.selectionStart === 'number' && inp.selectionStart > 0) return;
+              if (typeof textInp.selectionStart === 'number' && textInp.selectionStart > 0) return;
             } catch (_e) {
               return;
             }

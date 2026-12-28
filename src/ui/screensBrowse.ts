@@ -312,12 +312,63 @@ export function renderHomeScreen(host: BrowseHost): void {
   focusElement(first);
 }
 
+function normalizeSearchText(raw: string): string {
+  return (raw || '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function scoreSearchMatch(
+  rawQuery: string,
+  normQuery: string,
+  tokens: string[],
+  primaryText: string,
+  secondaryText?: string
+): number {
+  var pRaw = (primaryText || '').toLowerCase();
+  var pNorm = normalizeSearchText(primaryText);
+  if (pNorm === normQuery || pRaw === rawQuery) return 400;
+  if (pNorm.indexOf(normQuery) === 0 || pRaw.indexOf(rawQuery) === 0) return 300;
+  if (pNorm.indexOf(normQuery) !== -1 || pRaw.indexOf(rawQuery) !== -1) return 220;
+
+  var combinedRaw = pRaw + ' ' + (secondaryText || '').toLowerCase();
+  var combinedNorm = (pNorm + ' ' + normalizeSearchText(secondaryText || '')).trim();
+  if (tokens.length > 0 && combinedNorm) {
+    var allInTitle = true;
+    for (var ti = 0; ti < tokens.length; ti++) {
+      if (pNorm.indexOf(tokens[ti]) === -1) {
+        allInTitle = false;
+        break;
+      }
+    }
+    if (allInTitle) return 160;
+
+    var allInCombined = true;
+    for (var ci = 0; ci < tokens.length; ci++) {
+      if (combinedNorm.indexOf(tokens[ci]) === -1 && combinedRaw.indexOf(tokens[ci]) === -1) {
+        allInCombined = false;
+        break;
+      }
+    }
+    if (allInCombined) return 80;
+  }
+
+  if (combinedRaw.indexOf(rawQuery) !== -1) return 60;
+  return 0;
+}
+
 export function renderSearchScreen(host: BrowseHost): void {
   var wrap = document.createElement('div');
   wrap.className = 'page-scroll';
   var scopes = ['ALL', 'TV GUIDE', 'FREE TV', 'MOVIES', 'SERIES'];
   var activeScope = 'ALL';
   var queryText = '';
+  var searchSeq = 0;
+  var debounceTimer: number | null = null;
 
   var header = document.createElement('div');
   header.className = 'page-header';
@@ -330,26 +381,33 @@ export function renderSearchScreen(host: BrowseHost): void {
   scopeRow.className = 'controls-row';
   wrap.appendChild(scopeRow);
 
-  var inputRow = document.createElement('div');
-  inputRow.className = 'controls-row';
+  var form = document.createElement('form');
+  form.className = 'controls-row';
+  form.action = '#';
+
   var inp = document.createElement('input');
   inp.type = 'text';
   inp.className = 'tv-input';
   inp.style.flex = '1';
   inp.style.minWidth = '320px';
   inp.placeholder = 'Type channel, movie, show, or programme…';
+  inp.setAttribute('enterkeyhint', 'search');
+  inp.autocomplete = 'off';
+
   var goBtn = document.createElement('button');
-  goBtn.type = 'button';
+  goBtn.type = 'submit';
   goBtn.className = 'tv-btn primary';
   goBtn.textContent = '🔎  Search';
+
   var clearBtn = document.createElement('button');
   clearBtn.type = 'button';
   clearBtn.className = 'tv-btn';
   clearBtn.textContent = '✕  Clear';
-  inputRow.appendChild(inp);
-  inputRow.appendChild(goBtn);
-  inputRow.appendChild(clearBtn);
-  wrap.appendChild(inputRow);
+
+  form.appendChild(inp);
+  form.appendChild(goBtn);
+  form.appendChild(clearBtn);
+  wrap.appendChild(form);
 
   var statusLine = document.createElement('div');
   statusLine.className = 'page-subtitle';
@@ -362,160 +420,239 @@ export function renderSearchScreen(host: BrowseHost): void {
   var vodMoviesCache: VodCatalog | null = null;
   var vodSeriesCache: VodCatalog | null = null;
 
-  var renderScopes = () => {
+  var focusActiveScope = () => {
+    var activeBtn = (scopeRow.querySelector('.tv-btn.active') ||
+      scopeRow.firstElementChild) as HTMLElement | null;
+    focusElement(activeBtn);
+  };
+
+  var renderScopes = (preserveFocus?: boolean) => {
     scopeRow.innerHTML = '';
+    var scopeBtns: HTMLElement[] = [];
     for (var i = 0; i < scopes.length; i++) {
-      ((sc: string) => {
+      ((sc: string, sIdx: number) => {
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'tv-btn' + (sc === activeScope ? ' active' : '');
         btn.textContent = sc;
         btn.addEventListener('click', () => {
           activeScope = sc;
-          renderScopes();
-          runSearch();
+          renderScopes(true);
+          runSearch(false);
         });
+        btn.addEventListener('keydown', (e: KeyboardEvent) => {
+          var code = e.keyCode || e.which;
+          if (code === TV_KEYS.LEFT) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (sIdx > 0) focusElement(scopeBtns[sIdx - 1]);
+            else host.focusNavRail();
+          } else if (code === TV_KEYS.RIGHT) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (sIdx < scopeBtns.length - 1) focusElement(scopeBtns[sIdx + 1]);
+          } else if (code === TV_KEYS.DOWN) {
+            e.preventDefault();
+            e.stopPropagation();
+            focusElement(inp);
+          }
+        });
+        scopeBtns.push(btn);
         scopeRow.appendChild(btn);
-      })(scopes[i]);
+      })(scopes[i], i);
     }
+    if (preserveFocus) focusActiveScope();
   };
 
-  var runSearch = async () => {
+  var runSearch = async (focusFirstHit?: boolean) => {
+    if (debounceTimer !== null) {
+      window.clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    var seq = ++searchSeq;
     queryText = inp.value.trim();
     if (!queryText) {
       statusLine.textContent = 'Enter a keyword above to search.';
       resultsHost.innerHTML = '';
       return;
     }
-    var q = queryText.toLowerCase();
+
+    var qRaw = queryText.toLowerCase();
+    var qNorm = normalizeSearchText(queryText);
+    var tokens = qNorm ? qNorm.split(' ') : [qRaw];
+    var scope = activeScope;
+
     statusLine.textContent = 'Searching…';
     resultsHost.innerHTML = '';
 
-    var hits: Array<{
+    var tasks: Array<Promise<void>> = [];
+    var loadErrors: string[] = [];
+
+    if ((scope === 'ALL' || scope === 'TV GUIDE') && host.storage.getEnabledPlaylists().length > 0 && !host.liveCatalog) {
+      tasks.push(
+        fetchProviderLiveCatalog(host.storage, false)
+          .then((cat) => { host.setLiveCatalog(cat); })
+          .catch((err) => { loadErrors.push('TV Guide: ' + (err instanceof Error ? err.message : String(err))); })
+      );
+    }
+
+    if (scope === 'ALL' || scope === 'FREE TV') {
+      if (!host.freeCatalog) {
+        tasks.push(
+          loadFreeTvCatalog(host.storage, false)
+            .then((cat) => { host.setFreeCatalog(cat); })
+            .catch((err) => { loadErrors.push('Free TV: ' + (err instanceof Error ? err.message : String(err))); })
+        );
+      }
+    }
+
+    var vodAvailable = hasVodSources(host.storage);
+    if (vodAvailable && (scope === 'ALL' || scope === 'MOVIES') && !vodMoviesCache) {
+      tasks.push(
+        fetchCombinedVodCatalog(host.storage, false, false)
+          .then((cat) => { vodMoviesCache = cat; })
+          .catch((err) => { loadErrors.push('Movies: ' + (err instanceof Error ? err.message : String(err))); })
+      );
+    }
+
+    if (vodAvailable && (scope === 'ALL' || scope === 'SERIES') && !vodSeriesCache) {
+      tasks.push(
+        fetchCombinedVodCatalog(host.storage, true, false)
+          .then((cat) => { vodSeriesCache = cat; })
+          .catch((err) => { loadErrors.push('TV Shows: ' + (err instanceof Error ? err.message : String(err))); })
+      );
+    }
+
+    if (tasks.length > 0) {
+      await Promise.all(tasks);
+    }
+    if (seq !== searchSeq || !host.contentEl.contains(wrap)) return;
+
+    interface SearchHit {
       kind: 'LIVE' | 'FREE' | 'MOVIE' | 'SERIES';
       name: string;
       sub: string;
       urlOrId: string;
       logo: string;
       streamId?: string;
-    }> = [];
-
-    if ((activeScope === 'ALL' || activeScope === 'TV GUIDE') && host.storage.getEnabledPlaylists().length > 0) {
-      if (!host.liveCatalog) {
-        try {
-          host.setLiveCatalog(await fetchProviderLiveCatalog(host.storage, false));
-        } catch (_e) {
-          // ignore
-        }
-      }
-      if (host.liveCatalog) {
-        var lCh = host.liveCatalog.channels;
-        for (var li = 0; li < lCh.length && hits.length < 250; li++) {
-          var ch = lCh[li];
-          var epg = ch.streamId ? host.epgCache[ch.streamId] : null;
-          var epgText = epg ? (epg.now + ' ' + epg.next).toLowerCase() : '';
-          if (
-            ch.name.toLowerCase().indexOf(q) !== -1 ||
-            ch.category.toLowerCase().indexOf(q) !== -1 ||
-            epgText.indexOf(q) !== -1
-          ) {
-            hits.push({
-              kind: 'LIVE',
-              name: ch.name,
-              sub: 'TV Guide • ' + ch.category + (epg && epg.now ? ' • ' + epg.now : ''),
-              urlOrId: ch.url,
-              logo: ch.logo,
-              streamId: ch.streamId
-            });
-          }
-        }
-      }
+      score: number;
     }
 
-    if (activeScope === 'ALL' || activeScope === 'FREE TV') {
-      if (!host.freeCatalog) {
-        try {
-          host.setFreeCatalog(await loadFreeTvCatalog(host.storage, false));
-        } catch (_e) {
-          // ignore
+    var liveHits: SearchHit[] = [];
+    var freeHits: SearchHit[] = [];
+    var movieHits: SearchHit[] = [];
+    var seriesHits: SearchHit[] = [];
+    var perKindLimit = scope === 'ALL' ? 120 : 250;
+
+    if ((scope === 'ALL' || scope === 'TV GUIDE') && host.liveCatalog) {
+      var lCh = host.liveCatalog.channels;
+      for (var li = 0; li < lCh.length; li++) {
+        var ch = lCh[li];
+        var epg = ch.streamId ? host.epgCache[ch.streamId] : null;
+        var extraLive = ch.category + (epg ? ' ' + epg.now + ' ' + epg.next : '');
+        var lScore = scoreSearchMatch(qRaw, qNorm, tokens, ch.name, extraLive);
+        if (lScore > 0) {
+          liveHits.push({
+            kind: 'LIVE',
+            name: ch.name,
+            sub: 'TV Guide • ' + ch.category + (epg && epg.now ? ' • ' + epg.now : ''),
+            urlOrId: ch.url,
+            logo: ch.logo,
+            streamId: ch.streamId,
+            score: lScore
+          });
         }
       }
-      if (host.freeCatalog) {
-        var fCh = host.freeCatalog.channels;
-        for (var fi = 0; fi < fCh.length && hits.length < 250; fi++) {
-          var fc = fCh[fi];
-          if (fc.name.toLowerCase().indexOf(q) !== -1 || fc.sourceLabel.toLowerCase().indexOf(q) !== -1) {
-            hits.push({
-              kind: 'FREE',
-              name: fc.name,
-              sub: 'Free TV • ' + fc.sourceLabel,
-              urlOrId: fc.url,
-              logo: fc.logo
-            });
-          }
-        }
-      }
+      liveHits.sort((a, b) => b.score - a.score);
+      if (liveHits.length > perKindLimit) liveHits = liveHits.slice(0, perKindLimit);
     }
 
-    var vodAvailable = hasVodSources(host.storage);
-    if (vodAvailable && (activeScope === 'ALL' || activeScope === 'MOVIES')) {
-      if (!vodMoviesCache) {
-        try {
-          vodMoviesCache = await fetchCombinedVodCatalog(host.storage, false, false);
-        } catch (_e) {
-          // ignore
+    if ((scope === 'ALL' || scope === 'FREE TV') && host.freeCatalog) {
+      var fCh = host.freeCatalog.channels;
+      for (var fi = 0; fi < fCh.length; fi++) {
+        var fc = fCh[fi];
+        var fScore = scoreSearchMatch(qRaw, qNorm, tokens, fc.name, fc.sourceLabel + ' ' + fc.category);
+        if (fScore > 0) {
+          freeHits.push({
+            kind: 'FREE',
+            name: fc.name,
+            sub: 'Free TV • ' + fc.sourceLabel,
+            urlOrId: fc.url,
+            logo: fc.logo,
+            score: fScore
+          });
         }
       }
-      if (vodMoviesCache) {
-        for (var mi = 0; mi < vodMoviesCache.items.length && hits.length < 250; mi++) {
-          var mv = vodMoviesCache.items[mi];
-          if (mv.name.toLowerCase().indexOf(q) !== -1 || mv.genre.toLowerCase().indexOf(q) !== -1) {
-            hits.push({
-              kind: 'MOVIE',
-              name: mv.name,
-              sub: 'Movie' + (mv.rating ? ' • ★ ' + mv.rating : ''),
-              urlOrId: mv.url,
-              logo: mv.logo
-            });
-          }
-        }
-      }
+      freeHits.sort((a, b) => b.score - a.score);
+      if (freeHits.length > perKindLimit) freeHits = freeHits.slice(0, perKindLimit);
     }
 
-    if (vodAvailable && (activeScope === 'ALL' || activeScope === 'SERIES')) {
-      if (!vodSeriesCache) {
-        try {
-          vodSeriesCache = await fetchCombinedVodCatalog(host.storage, true, false);
-        } catch (_e) {
-          // ignore
+    if (vodAvailable && (scope === 'ALL' || scope === 'MOVIES') && vodMoviesCache) {
+      for (var mi = 0; mi < vodMoviesCache.items.length; mi++) {
+        var mv = vodMoviesCache.items[mi];
+        var mScore = scoreSearchMatch(qRaw, qNorm, tokens, mv.name, mv.genre);
+        if (mScore > 0) {
+          movieHits.push({
+            kind: 'MOVIE',
+            name: mv.name,
+            sub: 'Movie' + (mv.rating ? ' • ★ ' + mv.rating : ''),
+            urlOrId: mv.url,
+            logo: mv.logo,
+            score: mScore
+          });
         }
       }
-      if (vodSeriesCache) {
-        for (var sri = 0; sri < vodSeriesCache.items.length && hits.length < 250; sri++) {
-          var sr = vodSeriesCache.items[sri];
-          if (sr.name.toLowerCase().indexOf(q) !== -1 || sr.genre.toLowerCase().indexOf(q) !== -1) {
-            hits.push({
-              kind: 'SERIES',
-              name: sr.name,
-              sub: 'TV Show • Seasons & Episodes' + (sr.rating ? ' • ★ ' + sr.rating : ''),
-              urlOrId: sr.id,
-              logo: sr.logo
-            });
-          }
-        }
-      }
+      movieHits.sort((a, b) => b.score - a.score);
+      if (movieHits.length > perKindLimit) movieHits = movieHits.slice(0, perKindLimit);
     }
 
-    statusLine.textContent = hits.length + ' result' + (hits.length === 1 ? '' : 's') + ' for "' + queryText + '"';
+    if (vodAvailable && (scope === 'ALL' || scope === 'SERIES') && vodSeriesCache) {
+      for (var sri = 0; sri < vodSeriesCache.items.length; sri++) {
+        var sr = vodSeriesCache.items[sri];
+        var sScore = scoreSearchMatch(qRaw, qNorm, tokens, sr.name, sr.genre);
+        if (sScore > 0) {
+          seriesHits.push({
+            kind: 'SERIES',
+            name: sr.name,
+            sub: 'TV Show • Seasons & Episodes' + (sr.rating ? ' • ★ ' + sr.rating : ''),
+            urlOrId: sr.id,
+            logo: sr.logo,
+            score: sScore + 5
+          });
+        }
+      }
+      seriesHits.sort((a, b) => b.score - a.score);
+      if (seriesHits.length > perKindLimit) seriesHits = seriesHits.slice(0, perKindLimit);
+    }
+
+    var hits = seriesHits.concat(movieHits, liveHits, freeHits);
+    hits.sort((a, b) => b.score - a.score);
+    if (hits.length > 250) hits = hits.slice(0, 250);
+
+    statusLine.textContent =
+      hits.length +
+      ' result' +
+      (hits.length === 1 ? '' : 's') +
+      ' for "' +
+      queryText +
+      '"' +
+      (scope === 'ALL' ? '' : ' in ' + scope);
 
     if (hits.length === 0) {
-      resultsHost.innerHTML = '<div class="text-muted" style="padding:18px 0;">No matches found. Try another keyword or switch scope.</div>';
+      var emptyMsg =
+        'No matches found for "' +
+        escapeHtml(queryText) +
+        '". Try fewer words or switch scope above.';
+      if (loadErrors.length > 0) {
+        emptyMsg += ' (' + escapeHtml(loadErrors[0]) + ')';
+      }
+      resultsHost.innerHTML = '<div class="text-muted" style="padding:18px 0;">' + emptyMsg + '</div>';
       return;
     }
 
     var resultRows: HTMLElement[] = [];
     for (var hi = 0; hi < hits.length; hi++) {
-      ((h: typeof hits[0], rIdx: number) => {
+      ((h: SearchHit, rIdx: number) => {
         var row = document.createElement('button');
         row.type = 'button';
         row.className = 'media-row';
@@ -583,10 +720,38 @@ export function renderSearchScreen(host: BrowseHost): void {
         resultsHost.appendChild(row);
       })(hits[hi], hi);
     }
+
+    if (focusFirstHit && resultRows.length > 0) {
+      focusElement(resultRows[0]);
+      resultRows[0].scrollIntoView({ block: 'nearest' });
+    }
   };
 
-  goBtn.addEventListener('click', runSearch);
+  form.addEventListener('submit', (e: Event) => {
+    e.preventDefault();
+    runSearch(true);
+  });
+  inp.addEventListener('input', () => {
+    if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+    if (!inp.value.trim()) {
+      searchSeq++;
+      statusLine.textContent = 'Enter a keyword above to search.';
+      resultsHost.innerHTML = '';
+      return;
+    }
+    debounceTimer = window.setTimeout(() => {
+      runSearch(false);
+    }, 280);
+  });
+  inp.addEventListener('change', () => {
+    if (inp.value.trim()) runSearch(false);
+  });
   clearBtn.addEventListener('click', () => {
+    if (debounceTimer !== null) {
+      window.clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    searchSeq++;
     inp.value = '';
     resultsHost.innerHTML = '';
     statusLine.textContent = 'Enter a keyword above to search.';
@@ -594,13 +759,18 @@ export function renderSearchScreen(host: BrowseHost): void {
   });
   inp.addEventListener('keydown', (e: KeyboardEvent) => {
     var code = e.keyCode || e.which;
-    if (code === TV_KEYS.ENTER) {
+    if (code === TV_KEYS.ENTER || code === 65376 || e.key === 'Enter') {
       e.preventDefault();
-      runSearch();
-    } else if (code === TV_KEYS.LEFT && inp.selectionStart === 0) {
+      e.stopPropagation();
+      runSearch(true);
+    } else if (code === TV_KEYS.LEFT && (typeof inp.selectionStart !== 'number' || inp.selectionStart === 0)) {
       e.preventDefault();
       e.stopPropagation();
       host.focusNavRail();
+    } else if (code === TV_KEYS.RIGHT && (typeof inp.selectionStart !== 'number' || inp.selectionStart >= inp.value.length)) {
+      e.preventDefault();
+      e.stopPropagation();
+      focusElement(goBtn);
     } else if (code === TV_KEYS.DOWN) {
       e.preventDefault();
       e.stopPropagation();
@@ -610,11 +780,32 @@ export function renderSearchScreen(host: BrowseHost): void {
     } else if (code === TV_KEYS.UP) {
       e.preventDefault();
       e.stopPropagation();
-      focusElement((scopeRow.querySelector('.tv-btn.active') || scopeRow.firstElementChild) as HTMLElement);
+      focusActiveScope();
+    }
+  });
+  goBtn.addEventListener('keydown', (e: KeyboardEvent) => {
+    var code = e.keyCode || e.which;
+    if (code === TV_KEYS.LEFT) { e.preventDefault(); e.stopPropagation(); focusElement(inp); }
+    else if (code === TV_KEYS.RIGHT) { e.preventDefault(); e.stopPropagation(); focusElement(clearBtn); }
+    else if (code === TV_KEYS.UP) { e.preventDefault(); e.stopPropagation(); focusActiveScope(); }
+    else if (code === TV_KEYS.DOWN) {
+      e.preventDefault();
+      e.stopPropagation();
+      focusElement((resultsHost.querySelector('.media-row') as HTMLElement | null) || goBtn);
+    }
+  });
+  clearBtn.addEventListener('keydown', (e: KeyboardEvent) => {
+    var code = e.keyCode || e.which;
+    if (code === TV_KEYS.LEFT) { e.preventDefault(); e.stopPropagation(); focusElement(goBtn); }
+    else if (code === TV_KEYS.UP) { e.preventDefault(); e.stopPropagation(); focusActiveScope(); }
+    else if (code === TV_KEYS.DOWN) {
+      e.preventDefault();
+      e.stopPropagation();
+      focusElement((resultsHost.querySelector('.media-row') as HTMLElement | null) || clearBtn);
     }
   });
 
-  renderScopes();
+  renderScopes(false);
   statusLine.textContent = 'Enter a keyword above to search.';
   host.contentEl.innerHTML = '';
   host.contentEl.appendChild(wrap);
