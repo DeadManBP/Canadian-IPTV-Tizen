@@ -55,7 +55,7 @@ if (fs.existsSync(path.join(tizenDir, 'banner.png'))) {
 let configXml = fs.readFileSync(path.join(tizenDir, 'config.xml'), 'utf8');
 const parts = appVersion.split('.').map((n) => parseInt(n, 10) || 0);
 const tizenVer = [parts[0] || 0, parts[1] || 0, parts[2] || 0].join('.');
-configXml = configXml.replace(/version="[^"]+"/, 'version="' + tizenVer + '"');
+configXml = configXml.replace(/(<widget\b[^>]*\bversion=")[^"]+(")/, '$1' + tizenVer + '$2');
 fs.writeFileSync(path.join(distDir, 'config.xml'), configXml, 'utf8');
 
 console.log('Built dist/ (version ' + tizenVer + ') cleanly for Tizen 5.0+ / Chromium 69.');

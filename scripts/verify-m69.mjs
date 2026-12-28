@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import esbuild from 'esbuild';
 
 const distDir = path.join(process.cwd(), 'dist');
@@ -15,6 +16,17 @@ if (/type\s*=\s*["']module["']/i.test(indexHtml)) {
 }
 if (!fs.existsSync(path.join(distDir, 'config.xml'))) {
   failures.push('dist/config.xml is missing');
+}
+if (!/^<\?xml version="1\.0"/.test(configXml)) {
+  failures.push('dist/config.xml must start with <?xml version="1.0" ...?>');
+}
+if (!/<widget\b[^>]*\bversion="\d+\.\d+\.\d+"/.test(configXml)) {
+  failures.push('dist/config.xml missing valid <widget version="X.Y.Z"> attribute');
+}
+try {
+  execFileSync('python3', ['-c', 'import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])', path.join(distDir, 'config.xml')]);
+} catch (xmlErr) {
+  failures.push('dist/config.xml XML parse failed: ' + (xmlErr instanceof Error ? xmlErr.message : String(xmlErr)));
 }
 if (!fs.existsSync(path.join(distDir, 'icon.png'))) {
   failures.push('dist/icon.png is missing');
