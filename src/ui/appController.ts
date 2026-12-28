@@ -515,7 +515,7 @@ export class AppController {
             e.preventDefault();
             var fallback =
               (this.contentEl.querySelector(
-                '.ch-row, .cat-row.active, .action-row, .tv-input, .media-row, .hero-btn, .tv-btn'
+                '.ch-row, .cat-row.active, .action-row, .tv-input, .media-row, .search-card, .hero-btn, .tv-btn'
               ) as HTMLElement | null) ||
               (this.railEl.querySelector('.nav-item.active, .nav-item') as HTMLElement | null);
             if (fallback) focusElement(fallback);

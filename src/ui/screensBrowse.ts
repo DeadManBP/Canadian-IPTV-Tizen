@@ -372,11 +372,26 @@ function scoreSearchMatch(
   return 0;
 }
 
+function normalizeSearchScope(scope: string): string {
+  if (scope === 'SERIES') return 'TV SHOWS';
+  if (scope === 'TV GUIDE') return 'CHANNELS';
+  if (
+    scope === 'ALL' ||
+    scope === 'TV SHOWS' ||
+    scope === 'MOVIES' ||
+    scope === 'CHANNELS' ||
+    scope === 'FREE TV'
+  ) {
+    return scope;
+  }
+  return 'ALL';
+}
+
 export function renderSearchScreen(host: BrowseHost): void {
   var wrap = document.createElement('div');
   wrap.className = 'page-scroll';
-  var scopes = ['ALL', 'TV GUIDE', 'FREE TV', 'MOVIES', 'SERIES'];
-  var activeScope = 'ALL';
+  var scopes = ['ALL', 'TV SHOWS', 'MOVIES', 'CHANNELS', 'FREE TV'];
+  var activeScope = normalizeSearchScope(savedSearchScope || 'ALL');
   var queryText = '';
   var searchSeq = 0;
   var debounceTimer: number | null = null;
@@ -385,7 +400,7 @@ export function renderSearchScreen(host: BrowseHost): void {
   header.className = 'page-header';
   header.innerHTML =
     '<div><div class="page-section-tag">SEARCH</div><div class="page-heading">Search Channels & On Demand</div>' +
-    '<div class="page-subtitle">Matches channel names, categories, cached EPG titles, movies, and TV shows • Hold OK or ▸ for options (cap 250)</div></div>';
+    '<div class="page-subtitle">Grouped by TV Shows, Movies, Channels & Programmes • ◂ ▸ browse • Hold OK or Info for options</div></div>';
   wrap.appendChild(header);
 
   var scopeRow = document.createElement('div');
@@ -423,7 +438,7 @@ export function renderSearchScreen(host: BrowseHost): void {
 
   var statusLine = document.createElement('div');
   statusLine.className = 'page-subtitle';
-  statusLine.style.marginBottom = '10px';
+  statusLine.style.marginBottom = '14px';
   wrap.appendChild(statusLine);
 
   var resultsHost = document.createElement('div');
@@ -436,6 +451,23 @@ export function renderSearchScreen(host: BrowseHost): void {
     var activeBtn = (scopeRow.querySelector('.tv-btn.active') ||
       scopeRow.firstElementChild) as HTMLElement | null;
     focusElement(activeBtn);
+  };
+
+  var scrollGroupAndCard = (groupEl: HTMLElement | null, cardEl: HTMLElement) => {
+    if (groupEl && typeof groupEl.scrollIntoView === 'function') {
+      try {
+        groupEl.scrollIntoView({ block: 'nearest' });
+      } catch (_e1) {
+        groupEl.scrollIntoView(false);
+      }
+    }
+    if (typeof cardEl.scrollIntoView === 'function') {
+      try {
+        cardEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      } catch (_e2) {
+        cardEl.scrollIntoView(false);
+      }
+    }
   };
 
   var renderScopes = (preserveFocus?: boolean) => {
@@ -498,7 +530,7 @@ export function renderSearchScreen(host: BrowseHost): void {
     var qRaw = queryText.toLowerCase();
     var qNorm = normalizeSearchText(queryText);
     var tokens = qNorm ? qNorm.split(' ') : [qRaw];
-    var scope = activeScope;
+    var scope = normalizeSearchScope(activeScope);
 
     statusLine.textContent = 'Searching…';
     resultsHost.innerHTML = '';
@@ -506,11 +538,11 @@ export function renderSearchScreen(host: BrowseHost): void {
     var tasks: Array<Promise<void>> = [];
     var loadErrors: string[] = [];
 
-    if ((scope === 'ALL' || scope === 'TV GUIDE') && host.storage.getEnabledPlaylists().length > 0 && !host.liveCatalog) {
+    if ((scope === 'ALL' || scope === 'CHANNELS') && host.storage.getEnabledPlaylists().length > 0 && !host.liveCatalog) {
       tasks.push(
         fetchProviderLiveCatalog(host.storage, false)
           .then((cat) => { host.setLiveCatalog(cat); })
-          .catch((err) => { loadErrors.push('TV Guide: ' + (err instanceof Error ? err.message : String(err))); })
+          .catch((err) => { loadErrors.push('Channels: ' + (err instanceof Error ? err.message : String(err))); })
       );
     }
 
@@ -533,7 +565,7 @@ export function renderSearchScreen(host: BrowseHost): void {
       );
     }
 
-    if (vodAvailable && (scope === 'ALL' || scope === 'SERIES') && !vodSeriesCache) {
+    if (vodAvailable && (scope === 'ALL' || scope === 'TV SHOWS') && !vodSeriesCache) {
       tasks.push(
         fetchCombinedVodCatalog(host.storage, true, false)
           .then((cat) => { vodSeriesCache = cat; })
@@ -549,7 +581,10 @@ export function renderSearchScreen(host: BrowseHost): void {
     interface SearchHit {
       kind: 'LIVE' | 'FREE' | 'MOVIE' | 'SERIES';
       name: string;
+      displayTitle?: string;
       sub: string;
+      badgeLabel?: string;
+      rating?: string;
       urlOrId: string;
       logo: string;
       streamId?: string;
@@ -557,34 +592,107 @@ export function renderSearchScreen(host: BrowseHost): void {
       score: number;
     }
 
-    var liveHits: SearchHit[] = [];
-    var freeHits: SearchHit[] = [];
-    var movieHits: SearchHit[] = [];
-    var seriesHits: SearchHit[] = [];
-    var perKindLimit = scope === 'ALL' ? 120 : 250;
+    interface SearchGroup {
+      key: string;
+      title: string;
+      scopeId: string;
+      totalCount: number;
+      hits: SearchHit[];
+    }
 
-    if ((scope === 'ALL' || scope === 'TV GUIDE') && host.liveCatalog) {
+    var seriesHits: SearchHit[] = [];
+    var movieHits: SearchHit[] = [];
+    var channelHits: SearchHit[] = [];
+    var programmeHits: SearchHit[] = [];
+    var freeHits: SearchHit[] = [];
+    var perGroupLimit = scope === 'ALL' ? 60 : 250;
+
+    if (vodAvailable && (scope === 'ALL' || scope === 'TV SHOWS') && vodSeriesCache) {
+      for (var sri = 0; sri < vodSeriesCache.items.length; sri++) {
+        var sr = vodSeriesCache.items[sri];
+        var sScore = scoreSearchMatch(qRaw, qNorm, tokens, sr.name, sr.genre);
+        if (sScore > 0) {
+          seriesHits.push({
+            kind: 'SERIES',
+            name: sr.name,
+            sub: sr.genre || 'TV Show • Seasons & Episodes',
+            badgeLabel: 'SEASONS ▸',
+            rating: sr.rating,
+            urlOrId: sr.id,
+            logo: sr.logo,
+            score: sScore
+          });
+        }
+      }
+      seriesHits.sort((a, b) => b.score - a.score);
+    }
+
+    if (vodAvailable && (scope === 'ALL' || scope === 'MOVIES') && vodMoviesCache) {
+      for (var mi = 0; mi < vodMoviesCache.items.length; mi++) {
+        var mv = vodMoviesCache.items[mi];
+        var mScore = scoreSearchMatch(qRaw, qNorm, tokens, mv.name, mv.genre);
+        if (mScore > 0) {
+          var prog = host.storage.getVodProgress(mv.url);
+          var mvBadge = '▶ PLAY';
+          if (prog && prog.watched) mvBadge = '✓ WATCHED';
+          else if (host.storage.hasResumePoint(prog)) {
+            mvBadge = '▶ ' + formatDurationMs(prog!.pos);
+          }
+          movieHits.push({
+            kind: 'MOVIE',
+            name: mv.name,
+            sub: mv.genre || 'Movie',
+            badgeLabel: mvBadge,
+            rating: mv.rating,
+            urlOrId: mv.url,
+            logo: mv.logo,
+            streamId: mv.id,
+            score: mScore
+          });
+        }
+      }
+      movieHits.sort((a, b) => b.score - a.score);
+    }
+
+    if ((scope === 'ALL' || scope === 'CHANNELS') && host.liveCatalog) {
       var lCh = host.liveCatalog.channels;
       for (var li = 0; li < lCh.length; li++) {
         var ch = lCh[li];
         var epg = ch.streamId ? host.epgCache[ch.streamId] : null;
-        var extraLive = ch.category + (epg ? ' ' + epg.now + ' ' + epg.next : '');
-        var lScore = scoreSearchMatch(qRaw, qNorm, tokens, ch.name, extraLive);
-        if (lScore > 0) {
-          liveHits.push({
+        var lNameScore = scoreSearchMatch(qRaw, qNorm, tokens, ch.name, ch.category);
+        if (lNameScore > 0) {
+          channelHits.push({
             kind: 'LIVE',
             name: ch.name,
-            sub: 'TV Guide • ' + ch.category + (epg && epg.now ? ' • ' + epg.now : ''),
+            sub: ch.category + (epg && epg.now ? ' • ' + epg.now : ''),
+            badgeLabel: '▶ LIVE',
             urlOrId: ch.url,
             logo: ch.logo,
             streamId: ch.streamId,
             channelItem: ch,
-            score: lScore
+            score: lNameScore
           });
+        } else if (epg && (epg.now || epg.next)) {
+          var epgLabel = epg.now || epg.next;
+          var epgScore = scoreSearchMatch(qRaw, qNorm, tokens, epgLabel, ch.name + ' ' + ch.category);
+          if (epgScore > 0) {
+            programmeHits.push({
+              kind: 'LIVE',
+              name: ch.name,
+              displayTitle: epgLabel,
+              sub: ch.name + (ch.category ? ' • ' + ch.category : ''),
+              badgeLabel: epg.now ? 'ON NOW ▸' : 'UP NEXT ▸',
+              urlOrId: ch.url,
+              logo: ch.logo,
+              streamId: ch.streamId,
+              channelItem: ch,
+              score: epgScore
+            });
+          }
         }
       }
-      liveHits.sort((a, b) => b.score - a.score);
-      if (liveHits.length > perKindLimit) liveHits = liveHits.slice(0, perKindLimit);
+      channelHits.sort((a, b) => b.score - a.score);
+      programmeHits.sort((a, b) => b.score - a.score);
     }
 
     if ((scope === 'ALL' || scope === 'FREE TV') && host.freeCatalog) {
@@ -596,7 +704,8 @@ export function renderSearchScreen(host: BrowseHost): void {
           freeHits.push({
             kind: 'FREE',
             name: fc.name,
-            sub: 'Free TV • ' + fc.sourceLabel,
+            sub: fc.sourceLabel + (fc.category ? ' • ' + fc.category : ''),
+            badgeLabel: '▶ FREE TV',
             urlOrId: fc.url,
             logo: fc.logo,
             channelItem: fc,
@@ -605,62 +714,73 @@ export function renderSearchScreen(host: BrowseHost): void {
         }
       }
       freeHits.sort((a, b) => b.score - a.score);
-      if (freeHits.length > perKindLimit) freeHits = freeHits.slice(0, perKindLimit);
     }
 
-    if (vodAvailable && (scope === 'ALL' || scope === 'MOVIES') && vodMoviesCache) {
-      for (var mi = 0; mi < vodMoviesCache.items.length; mi++) {
-        var mv = vodMoviesCache.items[mi];
-        var mScore = scoreSearchMatch(qRaw, qNorm, tokens, mv.name, mv.genre);
-        if (mScore > 0) {
-          movieHits.push({
-            kind: 'MOVIE',
-            name: mv.name,
-            sub: 'Movie' + (mv.rating ? ' • ★ ' + mv.rating : ''),
-            urlOrId: mv.url,
-            logo: mv.logo,
-            streamId: mv.id,
-            score: mScore
-          });
-        }
-      }
-      movieHits.sort((a, b) => b.score - a.score);
-      if (movieHits.length > perKindLimit) movieHits = movieHits.slice(0, perKindLimit);
-    }
+    var totalSeries = seriesHits.length;
+    var totalMovies = movieHits.length;
+    var totalChannels = channelHits.length;
+    var totalProgrammes = programmeHits.length;
+    var totalFree = freeHits.length;
+    var totalMatches = totalSeries + totalMovies + totalChannels + totalProgrammes + totalFree;
 
-    if (vodAvailable && (scope === 'ALL' || scope === 'SERIES') && vodSeriesCache) {
-      for (var sri = 0; sri < vodSeriesCache.items.length; sri++) {
-        var sr = vodSeriesCache.items[sri];
-        var sScore = scoreSearchMatch(qRaw, qNorm, tokens, sr.name, sr.genre);
-        if (sScore > 0) {
-          seriesHits.push({
-            kind: 'SERIES',
-            name: sr.name,
-            sub: 'TV Show • Seasons & Episodes' + (sr.rating ? ' • ★ ' + sr.rating : ''),
-            urlOrId: sr.id,
-            logo: sr.logo,
-            score: sScore + 5
-          });
-        }
-      }
-      seriesHits.sort((a, b) => b.score - a.score);
-      if (seriesHits.length > perKindLimit) seriesHits = seriesHits.slice(0, perKindLimit);
+    var groups: SearchGroup[] = [];
+    if (seriesHits.length > 0) {
+      groups.push({
+        key: 'TV_SHOWS',
+        title: '📺  TV Shows',
+        scopeId: 'TV SHOWS',
+        totalCount: totalSeries,
+        hits: seriesHits.slice(0, perGroupLimit)
+      });
     }
-
-    var hits = seriesHits.concat(movieHits, liveHits, freeHits);
-    hits.sort((a, b) => b.score - a.score);
-    if (hits.length > 250) hits = hits.slice(0, 250);
+    if (movieHits.length > 0) {
+      groups.push({
+        key: 'MOVIES',
+        title: '🎬  Movies',
+        scopeId: 'MOVIES',
+        totalCount: totalMovies,
+        hits: movieHits.slice(0, perGroupLimit)
+      });
+    }
+    if (channelHits.length > 0) {
+      groups.push({
+        key: 'CHANNELS',
+        title: '📡  Channels',
+        scopeId: 'CHANNELS',
+        totalCount: totalChannels,
+        hits: channelHits.slice(0, perGroupLimit)
+      });
+    }
+    if (programmeHits.length > 0) {
+      groups.push({
+        key: 'PROGRAMMES',
+        title: '🕒  TV Guide Programmes',
+        scopeId: 'CHANNELS',
+        totalCount: totalProgrammes,
+        hits: programmeHits.slice(0, perGroupLimit)
+      });
+    }
+    if (freeHits.length > 0) {
+      groups.push({
+        key: 'FREE_TV',
+        title: '🛰  Free TV',
+        scopeId: 'FREE TV',
+        totalCount: totalFree,
+        hits: freeHits.slice(0, perGroupLimit)
+      });
+    }
 
     statusLine.textContent =
-      hits.length +
+      totalMatches +
       ' result' +
-      (hits.length === 1 ? '' : 's') +
+      (totalMatches === 1 ? '' : 's') +
       ' for "' +
       queryText +
       '"' +
-      (scope === 'ALL' ? '' : ' in ' + scope);
+      (groups.length > 0 ? ' across ' + groups.length + ' section' + (groups.length === 1 ? '' : 's') : '') +
+      (scope === 'ALL' ? '' : ' • ' + scope);
 
-    if (hits.length === 0) {
+    if (groups.length === 0) {
       var emptyMsg =
         'No matches found for "' +
         escapeHtml(queryText) +
@@ -673,166 +793,370 @@ export function renderSearchScreen(host: BrowseHost): void {
       return;
     }
 
-    var resultRows: HTMLElement[] = [];
-    var restoreRow: HTMLElement | null = null;
-    for (var hi = 0; hi < hits.length; hi++) {
-      ((h: SearchHit, rIdx: number) => {
-        var hitKey = h.kind + ':' + h.urlOrId;
-        var row = document.createElement('button');
-        row.type = 'button';
-        row.className = 'media-row';
-        row.setAttribute('data-search-key', hitKey);
-        row.appendChild(makeLogoElement(h.name, h.logo, true));
+    var groupEls: HTMLElement[] = [];
+    var shelves: HTMLElement[][] = [];
+    var sectionFocusCol: number[] = [];
+    var restoreTarget: { card: HTMLElement; groupEl: HTMLElement; gIdx: number; cIdx: number } | null = null;
 
-        var info = document.createElement('div');
-        info.className = 'media-info';
-        var titleEl = document.createElement('div');
-        titleEl.className = 'media-title';
-        var syncRowFavUi = () => {
-          titleEl.textContent = h.name + (host.storage.isFavourite(h.name) ? '  ★' : '');
-        };
-        syncRowFavUi();
-        var subEl = document.createElement('div');
-        subEl.className = 'media-sub';
-        subEl.textContent = h.sub;
-        info.appendChild(titleEl);
-        info.appendChild(subEl);
-        row.appendChild(info);
-
-        var badge = document.createElement('div');
-        badge.className = 'action-row-badge';
-        badge.textContent = h.kind === 'SERIES' ? 'SEASONS ▸' : '▶ PLAY';
-        row.appendChild(badge);
-
-        var saveSearchCursor = () => {
-          savedSearchQuery = inp.value.trim() || queryText;
-          savedSearchScope = activeScope;
-          savedSearchFocusKey = hitKey;
-        };
-
-        var openHit = () => {
-          saveSearchCursor();
-          if (h.kind === 'SERIES') {
-            openSeriesDetailScreen(host, h.name, h.urlOrId, false, 'SEARCH');
-            return;
-          }
-          if (h.kind === 'MOVIE') {
-            playVodWithResumeCheck(host, h.name, h.urlOrId, h.sub, 'SEARCH');
-            return;
-          }
-          host.playSession({
-            title: h.name,
-            url: h.urlOrId,
-            subtitle: h.sub,
-            streamId: h.streamId,
-            backSection: 'SEARCH'
-          });
-        };
-
-        var openSearchHitOptions = () => {
-          saveSearchCursor();
-          if (h.kind === 'SERIES') {
-            var isFavSeries = host.storage.isFavourite(h.name);
-            showMenu('★', h.name, [
-              { label: '📺  Open Seasons & Episodes' },
-              { label: isFavSeries ? '☆  Remove from My List' : '★  Add to My List' }
-            ]).then((choice) => {
-              if (choice === 0) {
-                openSeriesDetailScreen(host, h.name, h.urlOrId, false, 'SEARCH');
-              } else if (choice === 1) {
-                host.storage.setFavourite(
-                  h.name,
-                  h.urlOrId,
-                  { logoUrl: h.logo, streamId: h.urlOrId, sourceLabel: 'TV Show' },
-                  !isFavSeries
-                );
-                syncRowFavUi();
-                showToast(isFavSeries ? 'Removed from My List' : 'Added to My List ★');
-              }
-            });
-            return;
-          }
-          if (h.kind === 'MOVIE') {
-            var isFavMovie = host.storage.isFavourite(h.name);
-            showMenu('★', h.name, [
-              { label: '▶  Play Movie' },
-              { label: isFavMovie ? '☆  Remove from My List' : '★  Add to My List' }
-            ]).then((choice) => {
-              if (choice === 0) {
-                playVodWithResumeCheck(host, h.name, h.urlOrId, h.sub, 'SEARCH');
-              } else if (choice === 1) {
-                host.storage.setFavourite(
-                  h.name,
-                  h.urlOrId,
-                  { logoUrl: h.logo, streamId: h.streamId || '', sourceLabel: 'Movie' },
-                  !isFavMovie
-                );
-                syncRowFavUi();
-                showToast(isFavMovie ? 'Removed from My List' : 'Added to My List ★');
-              }
-            });
-            return;
-          }
-          var chObj: ChannelItem = h.channelItem || {
-            name: h.name,
-            category: h.sub,
-            url: h.urlOrId,
-            logo: h.logo,
-            streamId: h.streamId || '',
-            hasCatchup: false,
-            epgChannelId: '',
-            sourceLabel: h.sub
-          };
-          openChannelOptionsDialog(host, chObj, syncRowFavUi, undefined, undefined, 'SEARCH');
-        };
-
-        attachLongPressOk(row, openHit, openSearchHitOptions);
-        row.addEventListener('keydown', (e: KeyboardEvent) => {
-          var code = e.keyCode || e.which;
-          if (code === TV_KEYS.UP) {
-            e.preventDefault();
-            e.stopPropagation();
-            if (rIdx > 0) {
-              focusElement(resultRows[rIdx - 1]);
-              resultRows[rIdx - 1].scrollIntoView({ block: 'nearest' });
-            } else {
-              focusElement(inp);
-            }
-          } else if (code === TV_KEYS.DOWN) {
-            e.preventDefault();
-            e.stopPropagation();
-            if (rIdx < resultRows.length - 1) {
-              focusElement(resultRows[rIdx + 1]);
-              resultRows[rIdx + 1].scrollIntoView({ block: 'nearest' });
-            }
-          } else if (code === TV_KEYS.LEFT) {
-            e.preventDefault();
-            e.stopPropagation();
+    var bindShelfCardNav = (
+      cardEl: HTMLElement,
+      gIdx: number,
+      cIdx: number,
+      groupEl: HTMLElement,
+      onRightOpts?: () => void
+    ) => {
+      cardEl.addEventListener('focus', () => {
+        sectionFocusCol[gIdx] = cIdx;
+      });
+      cardEl.addEventListener('keydown', (e: KeyboardEvent) => {
+        var code = e.keyCode || e.which;
+        var rowCards = shelves[gIdx] || [];
+        if (code === TV_KEYS.LEFT) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (cIdx > 0) {
+            sectionFocusCol[gIdx] = cIdx - 1;
+            focusElement(rowCards[cIdx - 1]);
+            scrollGroupAndCard(groupEl, rowCards[cIdx - 1]);
+          } else {
             host.focusNavRail();
-          } else if (code === TV_KEYS.RIGHT || code === TV_KEYS.INFO) {
-            e.preventDefault();
-            e.stopPropagation();
-            openSearchHitOptions();
           }
-        });
-        if (savedSearchFocusKey && hitKey === savedSearchFocusKey) {
-          restoreRow = row;
+        } else if (code === TV_KEYS.RIGHT) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (cIdx < rowCards.length - 1) {
+            sectionFocusCol[gIdx] = cIdx + 1;
+            focusElement(rowCards[cIdx + 1]);
+            scrollGroupAndCard(groupEl, rowCards[cIdx + 1]);
+          }
+        } else if (code === TV_KEYS.DOWN) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (gIdx < shelves.length - 1) {
+            var nextShelf = shelves[gIdx + 1];
+            var nextCol = Math.min(sectionFocusCol[gIdx + 1] || 0, nextShelf.length - 1);
+            var nextCard = nextShelf[nextCol];
+            if (nextCard) {
+              focusElement(nextCard);
+              scrollGroupAndCard(groupEls[gIdx + 1], nextCard);
+            }
+          }
+        } else if (code === TV_KEYS.UP) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (gIdx > 0) {
+            var prevShelf = shelves[gIdx - 1];
+            var prevCol = Math.min(sectionFocusCol[gIdx - 1] || 0, prevShelf.length - 1);
+            var prevCard = prevShelf[prevCol];
+            if (prevCard) {
+              focusElement(prevCard);
+              scrollGroupAndCard(groupEls[gIdx - 1], prevCard);
+            }
+          } else {
+            focusElement(inp);
+            wrap.scrollTop = 0;
+          }
+        } else if (code === TV_KEYS.INFO && onRightOpts) {
+          e.preventDefault();
+          e.stopPropagation();
+          onRightOpts();
         }
-        resultRows.push(row);
-        resultsHost.appendChild(row);
-      })(hits[hi], hi);
+      });
+    };
+
+    for (var gi = 0; gi < groups.length; gi++) {
+      ((g: SearchGroup, gIdx: number) => {
+        var groupEl = document.createElement('div');
+        groupEl.className = 'search-group';
+        groupEl.setAttribute('data-search-group', g.key);
+
+        var gHead = document.createElement('div');
+        gHead.className = 'search-group-header';
+
+        var gTitleRow = document.createElement('div');
+        gTitleRow.className = 'search-group-title-row';
+
+        var bar = document.createElement('div');
+        bar.className = 'search-group-bar';
+        gTitleRow.appendChild(bar);
+
+        var gTitle = document.createElement('div');
+        gTitle.className = 'search-group-title';
+        gTitle.textContent = g.title;
+        gTitleRow.appendChild(gTitle);
+
+        var gCount = document.createElement('div');
+        gCount.className = 'search-group-count';
+        gCount.textContent =
+          g.totalCount > g.hits.length
+            ? g.hits.length + ' of ' + g.totalCount
+            : String(g.totalCount);
+        gTitleRow.appendChild(gCount);
+
+        var gHint = document.createElement('div');
+        gHint.className = 'search-group-hint';
+        gHint.textContent = gIdx === 0 ? '◂ ▸ Browse • ▴ ▾ Sections • Hold OK: Options' : '';
+
+        gHead.appendChild(gTitleRow);
+        gHead.appendChild(gHint);
+        groupEl.appendChild(gHead);
+
+        var shelf = document.createElement('div');
+        shelf.className = 'search-shelf';
+        groupEl.appendChild(shelf);
+
+        var groupCards: HTMLElement[] = [];
+        shelves.push(groupCards);
+        sectionFocusCol.push(0);
+        groupEls.push(groupEl);
+
+        for (var hi = 0; hi < g.hits.length; hi++) {
+          ((h: SearchHit, cIdx: number) => {
+            var hitKey = (g.key === 'PROGRAMMES' ? 'PROG:' : h.kind + ':') + h.urlOrId;
+            var isChannelLayout = h.kind === 'LIVE' || h.kind === 'FREE';
+
+            var card = document.createElement('button');
+            card.type = 'button';
+            card.className = 'search-card' + (isChannelLayout ? ' channel' : '');
+            card.setAttribute('data-search-key', hitKey);
+
+            var favBadge: HTMLElement;
+            if (isChannelLayout) {
+              var chTop = document.createElement('div');
+              chTop.className = 'search-card-ch-top';
+              chTop.appendChild(makeLogoElement(h.name, h.logo, true));
+
+              var chInfo = document.createElement('div');
+              chInfo.className = 'search-card-ch-info';
+
+              var chTitle = document.createElement('div');
+              chTitle.className = 'search-card-title';
+              chTitle.textContent = h.displayTitle || h.name;
+              chInfo.appendChild(chTitle);
+
+              var chSub = document.createElement('div');
+              chSub.className = 'search-card-sub';
+              chSub.textContent = h.sub;
+              chInfo.appendChild(chSub);
+
+              chTop.appendChild(chInfo);
+              card.appendChild(chTop);
+
+              var chFoot = document.createElement('div');
+              chFoot.className = 'search-card-foot';
+
+              var chBadge = document.createElement('div');
+              chBadge.className = 'search-card-badge';
+              chBadge.textContent = h.badgeLabel || '▶ PLAY';
+              chFoot.appendChild(chBadge);
+
+              favBadge = document.createElement('div');
+              favBadge.className = 'search-card-rating';
+              favBadge.textContent = '★ MY LIST';
+              chFoot.appendChild(favBadge);
+
+              card.appendChild(chFoot);
+            } else {
+              var thumb = document.createElement('div');
+              thumb.className = 'search-card-thumb';
+              var initialsSpan = document.createElement('span');
+              initialsSpan.textContent = channelInitials(h.name);
+              thumb.appendChild(initialsSpan);
+
+              if (h.logo && /^https?:\/\//i.test(h.logo)) {
+                var posterImg = document.createElement('img');
+                posterImg.alt = '';
+                posterImg.loading = 'lazy';
+                posterImg.src = h.logo;
+                posterImg.onerror = () => {
+                  if (posterImg.parentNode) posterImg.parentNode.removeChild(posterImg);
+                };
+                posterImg.onload = () => {
+                  initialsSpan.style.display = 'none';
+                  thumb.insertBefore(posterImg, thumb.firstChild);
+                };
+              }
+
+              var typePill = document.createElement('div');
+              typePill.className = 'search-card-pill';
+              typePill.textContent = h.kind === 'SERIES' ? 'TV SHOW' : 'MOVIE';
+              thumb.appendChild(typePill);
+
+              favBadge = document.createElement('div');
+              favBadge.className = 'search-card-fav';
+              favBadge.textContent = '★';
+              thumb.appendChild(favBadge);
+
+              card.appendChild(thumb);
+
+              var vodTitle = document.createElement('div');
+              vodTitle.className = 'search-card-title';
+              vodTitle.textContent = h.name;
+              card.appendChild(vodTitle);
+
+              var vodSub = document.createElement('div');
+              vodSub.className = 'search-card-sub';
+              vodSub.textContent = h.sub;
+              card.appendChild(vodSub);
+
+              var vodFoot = document.createElement('div');
+              vodFoot.className = 'search-card-foot';
+
+              var vodBadge = document.createElement('div');
+              vodBadge.className = 'search-card-badge';
+              vodBadge.textContent = h.badgeLabel || (h.kind === 'SERIES' ? 'SEASONS ▸' : '▶ PLAY');
+              vodFoot.appendChild(vodBadge);
+
+              if (h.rating) {
+                var rateEl = document.createElement('div');
+                rateEl.className = 'search-card-rating';
+                rateEl.textContent = '★ ' + h.rating;
+                vodFoot.appendChild(rateEl);
+              }
+              card.appendChild(vodFoot);
+            }
+
+            var syncCardFavUi = () => {
+              favBadge.style.display = host.storage.isFavourite(h.name) ? '' : 'none';
+            };
+            syncCardFavUi();
+
+            var saveSearchCursor = () => {
+              savedSearchQuery = inp.value.trim() || queryText;
+              savedSearchScope = activeScope;
+              savedSearchFocusKey = hitKey;
+            };
+
+            var openHit = () => {
+              saveSearchCursor();
+              if (h.kind === 'SERIES') {
+                openSeriesDetailScreen(host, h.name, h.urlOrId, false, 'SEARCH');
+                return;
+              }
+              if (h.kind === 'MOVIE') {
+                playVodWithResumeCheck(host, h.name, h.urlOrId, h.sub, 'SEARCH');
+                return;
+              }
+              host.playSession({
+                title: h.name,
+                url: h.urlOrId,
+                subtitle: h.sub,
+                streamId: h.streamId,
+                backSection: 'SEARCH'
+              });
+            };
+
+            var openSearchHitOptions = () => {
+              saveSearchCursor();
+              if (h.kind === 'SERIES') {
+                var isFavSeries = host.storage.isFavourite(h.name);
+                showMenu('★', h.name, [
+                  { label: '📺  Open Seasons & Episodes' },
+                  { label: isFavSeries ? '☆  Remove from My List' : '★  Add to My List' }
+                ]).then((choice) => {
+                  if (choice === 0) {
+                    openSeriesDetailScreen(host, h.name, h.urlOrId, false, 'SEARCH');
+                  } else if (choice === 1) {
+                    host.storage.setFavourite(
+                      h.name,
+                      h.urlOrId,
+                      { logoUrl: h.logo, streamId: h.urlOrId, sourceLabel: 'TV Show' },
+                      !isFavSeries
+                    );
+                    syncCardFavUi();
+                    showToast(isFavSeries ? 'Removed from My List' : 'Added to My List ★');
+                  }
+                });
+                return;
+              }
+              if (h.kind === 'MOVIE') {
+                var isFavMovie = host.storage.isFavourite(h.name);
+                showMenu('★', h.name, [
+                  { label: '▶  Play Movie' },
+                  { label: isFavMovie ? '☆  Remove from My List' : '★  Add to My List' }
+                ]).then((choice) => {
+                  if (choice === 0) {
+                    playVodWithResumeCheck(host, h.name, h.urlOrId, h.sub, 'SEARCH');
+                  } else if (choice === 1) {
+                    host.storage.setFavourite(
+                      h.name,
+                      h.urlOrId,
+                      { logoUrl: h.logo, streamId: h.streamId || '', sourceLabel: 'Movie' },
+                      !isFavMovie
+                    );
+                    syncCardFavUi();
+                    showToast(isFavMovie ? 'Removed from My List' : 'Added to My List ★');
+                  }
+                });
+                return;
+              }
+              var chObj: ChannelItem = h.channelItem || {
+                name: h.name,
+                category: h.sub,
+                url: h.urlOrId,
+                logo: h.logo,
+                streamId: h.streamId || '',
+                hasCatchup: false,
+                epgChannelId: '',
+                sourceLabel: h.sub
+              };
+              openChannelOptionsDialog(host, chObj, syncCardFavUi, undefined, undefined, 'SEARCH');
+            };
+
+            attachLongPressOk(card, openHit, openSearchHitOptions);
+            bindShelfCardNav(card, gIdx, cIdx, groupEl, openSearchHitOptions);
+
+            if (savedSearchFocusKey && hitKey === savedSearchFocusKey) {
+              restoreTarget = { card: card, groupEl: groupEl, gIdx: gIdx, cIdx: cIdx };
+            }
+            groupCards.push(card);
+            shelf.appendChild(card);
+          })(g.hits[hi], hi);
+        }
+
+        if (g.totalCount > g.hits.length && scope === 'ALL') {
+          var moreCard = document.createElement('button');
+          moreCard.type = 'button';
+          moreCard.className = 'search-card' + (g.key === 'CHANNELS' || g.key === 'PROGRAMMES' || g.key === 'FREE_TV' ? ' channel' : '');
+          moreCard.innerHTML =
+            '<div class="search-card-title">See All ' +
+            g.totalCount +
+            ' ▸</div><div class="search-card-sub">Filter to ' +
+            escapeHtml(g.scopeId) +
+            ' to view up to 250</div><div class="search-card-foot"><div class="search-card-badge">VIEW ALL</div></div>';
+          moreCard.addEventListener('click', () => {
+            activeScope = g.scopeId;
+            savedSearchScope = g.scopeId;
+            savedSearchFocusKey = '';
+            renderScopes(false);
+            runSearch('first');
+          });
+          bindShelfCardNav(moreCard, gIdx, groupCards.length, groupEl);
+          groupCards.push(moreCard);
+          shelf.appendChild(moreCard);
+        }
+
+        resultsHost.appendChild(groupEl);
+      })(groups[gi], gi);
     }
 
-    if (focusMode === 'first' && resultRows.length > 0) {
+    if (focusMode === 'first' && shelves.length > 0 && shelves[0].length > 0) {
       if (document.activeElement === inp) inp.blur();
-      focusElement(resultRows[0]);
-      resultRows[0].scrollIntoView({ block: 'nearest' });
+      var firstCard = shelves[0][0];
+      focusElement(firstCard);
+      scrollGroupAndCard(groupEls[0], firstCard);
     } else if (focusMode === 'restore') {
-      var targetRestore = restoreRow || (resultRows.length > 0 ? resultRows[0] : inp);
-      if (document.activeElement === inp && targetRestore !== inp) inp.blur();
-      focusElement(targetRestore);
-      if (targetRestore !== inp && typeof targetRestore.scrollIntoView === 'function') {
-        targetRestore.scrollIntoView({ block: 'nearest' });
+      if (restoreTarget) {
+        sectionFocusCol[restoreTarget.gIdx] = restoreTarget.cIdx;
+        if (document.activeElement === inp) inp.blur();
+        focusElement(restoreTarget.card);
+        scrollGroupAndCard(restoreTarget.groupEl, restoreTarget.card);
+      } else if (shelves.length > 0 && shelves[0].length > 0) {
+        if (document.activeElement === inp) inp.blur();
+        focusElement(shelves[0][0]);
+        scrollGroupAndCard(groupEls[0], shelves[0][0]);
+      } else {
+        focusElement(inp);
       }
     }
   };
@@ -891,7 +1215,7 @@ export function renderSearchScreen(host: BrowseHost): void {
     } else if (code === TV_KEYS.DOWN) {
       e.preventDefault();
       e.stopPropagation();
-      var firstRes = resultsHost.querySelector('.media-row') as HTMLElement | null;
+      var firstRes = resultsHost.querySelector('.search-card, .media-row') as HTMLElement | null;
       inp.blur();
       if (firstRes) focusElement(firstRes);
       else focusElement(goBtn);
@@ -910,7 +1234,7 @@ export function renderSearchScreen(host: BrowseHost): void {
     else if (code === TV_KEYS.DOWN) {
       e.preventDefault();
       e.stopPropagation();
-      focusElement((resultsHost.querySelector('.media-row') as HTMLElement | null) || goBtn);
+      focusElement((resultsHost.querySelector('.search-card, .media-row') as HTMLElement | null) || goBtn);
     }
   });
   clearBtn.addEventListener('keydown', (e: KeyboardEvent) => {
@@ -920,14 +1244,14 @@ export function renderSearchScreen(host: BrowseHost): void {
     else if (code === TV_KEYS.DOWN) {
       e.preventDefault();
       e.stopPropagation();
-      focusElement((resultsHost.querySelector('.media-row') as HTMLElement | null) || clearBtn);
+      focusElement((resultsHost.querySelector('.search-card, .media-row') as HTMLElement | null) || clearBtn);
     }
   });
 
   host.contentEl.innerHTML = '';
   host.contentEl.appendChild(wrap);
   if (savedSearchQuery) {
-    activeScope = savedSearchScope || 'ALL';
+    activeScope = normalizeSearchScope(savedSearchScope || 'ALL');
     inp.value = savedSearchQuery;
     renderScopes(false);
     runSearch('restore');
