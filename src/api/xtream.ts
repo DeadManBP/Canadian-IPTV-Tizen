@@ -36,6 +36,100 @@ import { parseM3uContent } from './m3u';
 const LIVE_CACHE_KEY = 'provider_live_catalog_v2';
 const VOD_SCHEMA_VERSION = 2;
 
+var m3uRawCache: Record<string, { text: string; savedAt: number }> = {};
+var m3uSeriesDetailMap: Record<string, SeriesDetail> = {};
+var xtreamSeriesDetailCache: Record<string, SeriesDetail> = {};
+
+export function invalidateVodRuntimeCaches(): void {
+  m3uRawCache = {};
+  m3uSeriesDetailMap = {};
+  xtreamSeriesDetailCache = {};
+}
+
+async function fetchM3uRawCached(src: PlaylistSource, storage: AppStorage, forceRefresh: boolean): Promise<string> {
+  var ttl = storage.getRefreshIntervalMs();
+  var cached = m3uRawCache[src.id];
+  if (!forceRefresh && cached && Date.now() - cached.savedAt < ttl) {
+    return cached.text;
+  }
+  var txt = await httpGetText(src.m3uUrl, 25000);
+  m3uRawCache[src.id] = { text: txt, savedAt: Date.now() };
+  return txt;
+}
+
+interface ParsedM3uEpisodeMatch {
+  seriesName: string;
+  seasonNum: number;
+  episodeNum: number;
+  episodeTitle: string;
+  ext: string;
+}
+
+function classifyM3uEpisode(name: string, group: string, url: string): ParsedM3uEpisodeMatch | null {
+  var isSeriesUrl = /\/series\//i.test(url);
+  var extMatch = url.match(/\.([a-z0-9]{2,5})(?:\?.*)?$/i);
+  var ext = extMatch ? extMatch[1].toLowerCase() : 'mp4';
+
+  var mSxEx = name.match(/^(.*?)\bS(\d{1,2})\s*[-._ ]*E(\d{1,3})\b(.*)$/i);
+  if (mSxEx) {
+    var base1 = mSxEx[1].replace(/[-:|•._\s]+$/g, '').trim() || name;
+    var tail1 = (mSxEx[4] || '').replace(/^[-:|•._\s]+/g, '').trim();
+    return {
+      seriesName: base1,
+      seasonNum: parseInt(mSxEx[2], 10) || 1,
+      episodeNum: parseInt(mSxEx[3], 10) || 1,
+      episodeTitle: tail1 || 'Episode ' + (parseInt(mSxEx[3], 10) || 1),
+      ext: ext
+    };
+  }
+
+  var mAlt = name.match(/^(.*?)\b(\d{1,2})x(\d{1,3})\b(.*)$/i);
+  if (mAlt) {
+    var base2 = mAlt[1].replace(/[-:|•._\s]+$/g, '').trim() || name;
+    var tail2 = (mAlt[4] || '').replace(/^[-:|•._\s]+/g, '').trim();
+    return {
+      seriesName: base2,
+      seasonNum: parseInt(mAlt[2], 10) || 1,
+      episodeNum: parseInt(mAlt[3], 10) || 1,
+      episodeTitle: tail2 || 'Episode ' + (parseInt(mAlt[3], 10) || 1),
+      ext: ext
+    };
+  }
+
+  var mWord = name.match(/^(.*?)\bSeason\s*(\d{1,2})\b.*?\b(?:Episode|Ep\.?)\s*(\d{1,3})\b(.*)$/i);
+  if (mWord) {
+    var base3 = mWord[1].replace(/[-:|•._\s]+$/g, '').trim() || name;
+    var tail3 = (mWord[4] || '').replace(/^[-:|•._\s]+/g, '').trim();
+    return {
+      seriesName: base3,
+      seasonNum: parseInt(mWord[2], 10) || 1,
+      episodeNum: parseInt(mWord[3], 10) || 1,
+      episodeTitle: tail3 || 'Episode ' + (parseInt(mWord[3], 10) || 1),
+      ext: ext
+    };
+  }
+
+  if (isSeriesUrl || (/\b(series|tv shows?)\b/i.test(group) && /\.(mkv|mp4|avi|mov|flv|wmv)(\?|$)/i.test(url))) {
+    return {
+      seriesName: name.trim(),
+      seasonNum: 1,
+      episodeNum: 1,
+      episodeTitle: name.trim(),
+      ext: ext
+    };
+  }
+
+  return null;
+}
+
+function isM3uMovieEntry(group: string, url: string): boolean {
+  if (/\/movie\//i.test(url)) return true;
+  if (/\b(vod|movies?|films?|cinema)\b/i.test(group) && /\.(mkv|mp4|avi|mov|flv|wmv)(\?|$)/i.test(url)) {
+    return true;
+  }
+  return false;
+}
+
 export function buildCredentialsQuery(user: string, pass: string): string {
   return '?username=' + encodeURIComponent(user) + '&password=' + encodeURIComponent(pass);
 }
@@ -196,11 +290,14 @@ export async function fetchProviderLiveCatalog(
         }
       }
     } else if (src.type === 'm3u' && src.m3uUrl) {
-      var m3uTxt = await httpGetText(src.m3uUrl, 25000);
+      var m3uTxt = await fetchM3uRawCached(src, storage, forceRefresh);
       var parsed = parseM3uContent(m3uTxt, src.name || 'Playlist');
       for (var mi = 0; mi < parsed.entries.length; mi++) {
         var me = parsed.entries[mi];
         if (settings.hide_adult_groups && isAdultGroup(me.group)) continue;
+        if (classifyM3uEpisode(me.name, me.group, me.url) || isM3uMovieEntry(me.group, me.url)) {
+          continue;
+        }
         var grpName = settings.strip_group_prefixes ? stripGroupPrefix(me.group) : me.group;
         var cid = src.id + ':m3u:' + grpName;
         if (!catsMap[cid]) {
@@ -491,17 +588,213 @@ export function sortVodEntries(list: VodSortEntry[], mode: VodSortMode): void {
   });
 }
 
+export function hasVodSources(storage: AppStorage): boolean {
+  return storage.getEnabledPlaylists().length > 0;
+}
+
+async function buildM3uVodCatalog(
+  storage: AppStorage,
+  series: boolean,
+  forceRefresh: boolean
+): Promise<VodCatalog> {
+  var enabled = storage.getEnabledPlaylists();
+  var settings = storage.getSettings();
+  var categories: ProviderCategory[] = [];
+  var catSeen: Record<string, boolean> = {};
+  var items: VodItem[] = [];
+
+  var seriesGroups: Record<
+    string,
+    {
+      id: string;
+      name: string;
+      categoryId: string;
+      logo: string;
+      seasons: Record<number, SeriesEpisode[]>;
+      order: number;
+    }
+  > = {};
+
+  var seq = 0;
+  for (var pi = 0; pi < enabled.length; pi++) {
+    var src = enabled[pi];
+    if (src.type !== 'm3u' || !src.m3uUrl) continue;
+    var m3uTxt = '';
+    try {
+      m3uTxt = await fetchM3uRawCached(src, storage, forceRefresh);
+    } catch (_e) {
+      continue;
+    }
+    var parsed = parseM3uContent(m3uTxt, src.name || 'Playlist');
+    for (var i = 0; i < parsed.entries.length; i++) {
+      var ent = parsed.entries[i];
+      if (settings.hide_adult_groups && isAdultGroup(ent.group)) continue;
+      var grpName = settings.strip_group_prefixes ? stripGroupPrefix(ent.group) : ent.group;
+      var catId = 'm3u_' + src.id + ':' + grpName;
+
+      var epMatch = classifyM3uEpisode(ent.name, ent.group, ent.url);
+      if (series && epMatch) {
+        if (!catSeen[catId]) {
+          catSeen[catId] = true;
+          categories.push({ id: catId, name: grpName });
+        }
+        var normKey = normalizeChannelName(epMatch.seriesName) || epMatch.seriesName.toLowerCase();
+        var sid = 'm3u_series:' + normKey;
+        if (!seriesGroups[sid]) {
+          seq++;
+          seriesGroups[sid] = {
+            id: sid,
+            name: epMatch.seriesName,
+            categoryId: catId,
+            logo: ent.logo || '',
+            seasons: {},
+            order: seq
+          };
+        }
+        var sg = seriesGroups[sid];
+        if (!sg.logo && ent.logo) sg.logo = ent.logo;
+        if (!sg.seasons[epMatch.seasonNum]) sg.seasons[epMatch.seasonNum] = [];
+        sg.seasons[epMatch.seasonNum].push({
+          id: sid + ':s' + epMatch.seasonNum + 'e' + epMatch.episodeNum + '_' + sg.seasons[epMatch.seasonNum].length,
+          episodeNum: epMatch.episodeNum,
+          seasonKey: String(epMatch.seasonNum),
+          title: epMatch.episodeTitle,
+          url: ent.url,
+          containerExtension: epMatch.ext || 'mp4',
+          durationSec: 0,
+          plot: grpName,
+          thumb: ent.logo || ''
+        });
+      } else if (!series && !epMatch && isM3uMovieEntry(ent.group, ent.url)) {
+        if (!catSeen[catId]) {
+          catSeen[catId] = true;
+          categories.push({ id: catId, name: grpName });
+        }
+        seq++;
+        var mvExtMatch = ent.url.match(/\.([a-z0-9]{2,5})(?:\?.*)?$/i);
+        items.push({
+          id: 'm3u_movie:' + seq,
+          name: ent.name,
+          category: catId,
+          url: ent.url,
+          logo: ent.logo || '',
+          extension: mvExtMatch ? mvExtMatch[1].toLowerCase() : 'mp4',
+          added: '',
+          releaseDate: '',
+          rating: '',
+          order: String(seq),
+          genre: grpName
+        });
+      }
+    }
+  }
+
+  if (series) {
+    var keys = Object.keys(seriesGroups);
+    for (var ki = 0; ki < keys.length; ki++) {
+      var groupObj = seriesGroups[keys[ki]];
+      var seasonNums = Object.keys(groupObj.seasons)
+        .map((n) => parseInt(n, 10) || 1)
+        .sort((a, b) => a - b);
+      var builtSeasons: SeriesSeasonData[] = [];
+      for (var si = 0; si < seasonNums.length; si++) {
+        var sn = seasonNums[si];
+        var eps = groupObj.seasons[sn].slice().sort((a, b) => a.episodeNum - b.episodeNum);
+        builtSeasons.push({
+          seasonKey: String(sn),
+          label: 'Season ' + sn,
+          episodes: eps
+        });
+      }
+      m3uSeriesDetailMap[groupObj.id] = {
+        seriesId: groupObj.id,
+        name: groupObj.name,
+        cover: groupObj.logo,
+        plot: builtSeasons.length + ' Season' + (builtSeasons.length === 1 ? '' : 's') + ' (from playlist)',
+        cast: '',
+        genre: 'TV Show',
+        rating: '',
+        seasons: builtSeasons
+      };
+      items.push({
+        id: groupObj.id,
+        name: groupObj.name,
+        category: groupObj.categoryId,
+        url: groupObj.id,
+        logo: groupObj.logo,
+        extension: 'mp4',
+        added: '',
+        releaseDate: '',
+        rating: '',
+        order: String(groupObj.order),
+        genre: 'TV Show'
+      });
+    }
+  }
+
+  return {
+    categories: categories,
+    items: items,
+    savedAt: Date.now(),
+    schemaVersion: VOD_SCHEMA_VERSION
+  };
+}
+
+export async function fetchCombinedVodCatalog(
+  storage: AppStorage,
+  series: boolean,
+  forceRefresh: boolean
+): Promise<VodCatalog> {
+  var primary = storage.getPrimaryXtreamSource();
+  var xtreamCat: VodCatalog | null = null;
+  if (primary) {
+    xtreamCat = await fetchXtreamVodCatalog(primary, series, storage, forceRefresh);
+  }
+  var m3uCat = await buildM3uVodCatalog(storage, series, forceRefresh);
+
+  if (xtreamCat && m3uCat.items.length === 0) return xtreamCat;
+  if (!xtreamCat) return m3uCat;
+
+  var cats = xtreamCat.categories.concat(m3uCat.categories);
+  var combined = xtreamCat.items.concat(m3uCat.items);
+  return {
+    categories: cats,
+    items: combined,
+    savedAt: Math.max(xtreamCat.savedAt, m3uCat.savedAt),
+    schemaVersion: VOD_SCHEMA_VERSION
+  };
+}
+
 export async function fetchSeriesDetail(
-  source: PlaylistSource,
+  source: PlaylistSource | null,
   seriesId: string,
-  fallbackName: string
+  fallbackName: string,
+  storage?: AppStorage
 ): Promise<SeriesDetail> {
+  if (seriesId.indexOf('m3u_series:') === 0) {
+    if (!m3uSeriesDetailMap[seriesId] && storage) {
+      await buildM3uVodCatalog(storage, true, false);
+    }
+    var m3uFound = m3uSeriesDetailMap[seriesId];
+    if (m3uFound) return m3uFound;
+    throw new Error('Could not find playlist episodes for "' + fallbackName + '".');
+  }
+
+  if (!source || !source.server) {
+    throw new Error('Connect an Xtream Codes account in Sources to load series episodes.');
+  }
+
+  var cacheKey = source.id + ':' + seriesId;
+  if (xtreamSeriesDetailCache[cacheKey]) {
+    return xtreamSeriesDetailCache[cacheKey];
+  }
+
   var server = normalizeServerUrl(source.server);
   var creds = buildCredentialsQuery(source.user, source.pass);
   var raw = await httpGetJson<{
     info?: Record<string, unknown>;
     seasons?: Array<{ season_number?: string | number; name?: string }>;
-    episodes?: Record<string, Array<Record<string, unknown>>>;
+    episodes?: Record<string, Array<Record<string, unknown>>> | Array<Record<string, unknown>>;
   }>(server + '/player_api.php' + creds + '&action=get_series_info&series_id=' + encodeURIComponent(seriesId), 20000);
 
   var info = raw && raw.info ? raw.info : {};
@@ -513,29 +806,44 @@ export async function fetchSeriesDetail(
     }
   }
 
+  var groupedRaw: Record<string, Array<Record<string, unknown>>> = {};
+  if (raw && Array.isArray(raw.episodes)) {
+    for (var ai = 0; ai < raw.episodes.length; ai++) {
+      var itemObj = raw.episodes[ai];
+      if (Array.isArray(itemObj)) {
+        groupedRaw[String(ai + 1)] = itemObj as unknown as Array<Record<string, unknown>>;
+      } else if (itemObj && typeof itemObj === 'object') {
+        var sKey = String(itemObj.season || itemObj.season_number || '1');
+        if (!groupedRaw[sKey]) groupedRaw[sKey] = [];
+        groupedRaw[sKey].push(itemObj);
+      }
+    }
+  } else if (raw && raw.episodes && typeof raw.episodes === 'object') {
+    groupedRaw = raw.episodes as Record<string, Array<Record<string, unknown>>>;
+  }
+
   var seasons: SeriesSeasonData[] = [];
-  var epObj = raw && raw.episodes && typeof raw.episodes === 'object' ? raw.episodes : {};
-  var keys = Object.keys(epObj).sort((a, b) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0));
+  var keys = Object.keys(groupedRaw).sort((a, b) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0));
 
   for (var ki = 0; ki < keys.length; ki++) {
     var sk = keys[ki];
-    var list = Array.isArray(epObj[sk]) ? epObj[sk] : [];
+    var list = Array.isArray(groupedRaw[sk]) ? groupedRaw[sk] : [];
     var eps: SeriesEpisode[] = [];
     for (var ei = 0; ei < list.length; ei++) {
       var er = list[ei];
+      if (!er || typeof er !== 'object') continue;
       var eid = String(er.id || '');
-      if (!eid) continue;
-      var ext = er.container_extension && String(er.container_extension) !== 'null'
-        ? String(er.container_extension)
-        : 'mp4';
+      var directUrl = er.direct_source && /^https?:\/\//i.test(String(er.direct_source)) ? String(er.direct_source) : '';
+      if (!eid && !directUrl) continue;
+      var extRaw =
+        er.container_extension && String(er.container_extension) !== 'null'
+          ? String(er.container_extension).replace(/^\./, '').trim()
+          : '';
+      var ext = extRaw || 'mp4';
       var epInfo = er.info && typeof er.info === 'object' ? (er.info as Record<string, unknown>) : {};
-      eps.push({
-        id: eid,
-        episodeNum: parseInt(String(er.episode_num || ei + 1), 10) || ei + 1,
-        seasonKey: sk,
-        title: String(er.title || 'Episode ' + (er.episode_num || ei + 1)),
-        url:
-          server +
+      var epNumVal = parseInt(String(er.episode_num || ei + 1), 10) || ei + 1;
+      var epUrl = eid
+        ? server +
           '/series/' +
           encodeURIComponent(source.user) +
           '/' +
@@ -543,7 +851,14 @@ export async function fetchSeriesDetail(
           '/' +
           eid +
           '.' +
-          ext,
+          ext
+        : directUrl;
+      eps.push({
+        id: eid || 'direct_' + ei,
+        episodeNum: epNumVal,
+        seasonKey: sk,
+        title: String(er.title || er.name || 'Episode ' + epNumVal),
+        url: epUrl,
         containerExtension: ext,
         durationSec: parseInt(String(epInfo.duration_secs || 0), 10) || 0,
         plot: String(epInfo.plot || ''),
@@ -551,6 +866,7 @@ export async function fetchSeriesDetail(
       });
     }
     if (eps.length > 0) {
+      eps.sort((a, b) => a.episodeNum - b.episodeNum);
       seasons.push({
         seasonKey: sk,
         label: seasonNameMap[sk] || 'Season ' + sk,
@@ -559,7 +875,7 @@ export async function fetchSeriesDetail(
     }
   }
 
-  return {
+  var detail: SeriesDetail = {
     seriesId: seriesId,
     name: String(info.name || fallbackName),
     cover: String(info.cover || ''),
@@ -569,6 +885,10 @@ export async function fetchSeriesDetail(
     rating: normalizeRating10(String(info.rating || ''), String(info.rating_5based || '')),
     seasons: seasons
   };
+  if (seasons.length > 0) {
+    xtreamSeriesDetailCache[cacheKey] = detail;
+  }
+  return detail;
 }
 
 function formatClockTime(dateObj: Date): string {

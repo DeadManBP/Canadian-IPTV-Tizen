@@ -9,6 +9,8 @@ export type NavSection =
   | 'PROVIDER'
   | 'SETTINGS';
 
+export type PlayerBackTarget = NavSection | 'SERIES_DETAIL';
+
 export type PlaylistType = 'xtream' | 'm3u';
 export type OutputFormat = 'ts' | 'm3u8';
 export type StartupMode = 'HOME' | 'LAST_SECTION' | 'RESUME_CHANNEL';
@@ -235,7 +237,7 @@ export interface PlayerSession {
     episode: SeriesEpisode;
     nextAfter?: SeriesEpisode;
   };
-  backSection?: NavSection;
+  backSection?: PlayerBackTarget;
 }
 
 export interface BackupDocumentV1 {

@@ -1,5 +1,5 @@
 import { checkGitHubUpdate } from '../api/updater';
-import { findOtherChannelVersions } from '../api/xtream';
+import { findOtherChannelVersions, invalidateVodRuntimeCaches } from '../api/xtream';
 import { AvPlayController } from '../player/avplayController';
 import { escapeHtml } from '../store/helpers';
 import { AppStorage } from '../store/storage';
@@ -8,6 +8,7 @@ import {
   EpgPair,
   FreeTvCatalog,
   NavSection,
+  PlayerBackTarget,
   PlayerSession,
   ProviderLiveCatalog,
   ReleaseUpdateInfo,
@@ -31,6 +32,7 @@ import {
   TV_KEYS
 } from './remote';
 import {
+  openSeriesDetailScreen,
   renderFavouritesScreen,
   renderFreeTvScreen,
   renderHomeScreen,
@@ -68,7 +70,7 @@ export class AppController {
   private pendingUpdate: ReleaseUpdateInfo | null = null;
   private lastPlayingUrl = '';
   private lastPlayingName = '';
-  private lastSessionBackSection: NavSection | undefined;
+  private lastSessionBackSection: PlayerBackTarget | undefined;
   private sleepEndAtMs = 0;
   private sleepLabel = '';
   private sleepTimerHandle: number | null = null;
@@ -270,19 +272,12 @@ export class AppController {
     this.navigate('HOME');
   }
 
-  public navigate(section: NavSection, opts?: { forceRefresh?: boolean }): void {
-    this.activeSection = section;
-    this.storage.updateSettings({ last_section: section });
-    this.renderNavRail();
-    this.renderActiveSection(!!(opts && opts.forceRefresh));
-  }
-
-  private renderActiveSection(forceRefresh: boolean): void {
-    var browseHost = {
+  private buildBrowseHost() {
+    return {
       storage: this.storage,
       contentEl: this.contentEl,
       focusNavRail: () => this.focusNavRail(),
-      navigate: (s: NavSection, o?: { forceRefresh?: boolean }) => this.navigate(s, o),
+      navigate: (s: PlayerBackTarget, o?: { forceRefresh?: boolean }) => this.navigate(s, o),
       playSession: (sess: PlayerSession) => this.playSession(sess),
       getVersions: (n: string, u: string) => this.getVersions(n, u),
       epgCache: this.epgCache,
@@ -296,6 +291,33 @@ export class AppController {
       lastPlayingUrl: this.lastPlayingUrl,
       lastPlayingName: this.lastPlayingName
     };
+  }
+
+  public navigate(section: PlayerBackTarget, opts?: { forceRefresh?: boolean }): void {
+    if (section === 'SERIES_DETAIL') {
+      var st = this.storage.getSettings();
+      if (st.last_opened_series_id && st.last_opened_series_name) {
+        this.activeSection = 'SERIES';
+        this.storage.updateSettings({ last_section: 'SERIES' });
+        this.renderNavRail();
+        openSeriesDetailScreen(
+          this.buildBrowseHost(),
+          st.last_opened_series_name,
+          st.last_opened_series_id,
+          true
+        );
+        return;
+      }
+      section = 'SERIES';
+    }
+    this.activeSection = section;
+    this.storage.updateSettings({ last_section: section });
+    this.renderNavRail();
+    this.renderActiveSection(!!(opts && opts.forceRefresh));
+  }
+
+  private renderActiveSection(forceRefresh: boolean): void {
+    var browseHost = this.buildBrowseHost();
 
     var manageHost = {
       storage: this.storage,
@@ -306,6 +328,7 @@ export class AppController {
       invalidateCatalogCaches: () => {
         this.liveCatalog = null;
         this.epgCache = {};
+        invalidateVodRuntimeCaches();
       },
       parentalUnlocked: this.parentalUnlocked,
       setParentalUnlocked: (u: boolean) => { this.parentalUnlocked = u; },
@@ -338,7 +361,7 @@ export class AppController {
     this.playerOverlay.start(session);
   }
 
-  private exitPlayerToSection(targetSection?: NavSection): void {
+  private exitPlayerToSection(targetSection?: PlayerBackTarget): void {
     this.playerOverlay.stop();
     this.shellEl.style.display = 'flex';
     if (targetSection) {

@@ -1,7 +1,7 @@
 import { AvPlayController } from '../player/avplayController';
 import { escapeHtml, formatDurationMs, rewriteLiveOutputFormat } from '../store/helpers';
 import { AppStorage } from '../store/storage';
-import { PlayerSession, RecentChannelItem, StreamVersionOption } from '../types';
+import { PlayerBackTarget, PlayerSession, RecentChannelItem, StreamVersionOption } from '../types';
 import { showMenu, showMessage, showToast } from './dialogs';
 import { focusElement, isBackKey, moveSpatialFocus, TV_KEYS } from './remote';
 
@@ -12,7 +12,7 @@ export interface PlayerHostDeps {
   getSleepLabel: () => string;
   onOpenSleepTimer: () => Promise<void>;
   onPlayChannel: (session: PlayerSession) => void;
-  onOpenGuide: (backSection?: PlayerSession['backSection']) => void;
+  onOpenGuide: (backSection?: PlayerBackTarget) => void;
   onExitPlayer: () => void;
 }
 
@@ -175,7 +175,7 @@ export class PlayerOverlay {
         subtitle: 'Season ' + meta.seasonKey + ' Episode ' + meta.episode.episodeNum,
         isVod: true,
         resumePosMs: 0,
-        backSection: 'SERIES'
+        backSection: 'SERIES_DETAIL'
       });
       return;
     }
@@ -185,6 +185,8 @@ export class PlayerOverlay {
 
   public onError(message: string): void {
     if (!this.session) return;
+    var backLabel =
+      this.session.backSection === 'SERIES_DETAIL' ? '← Back to Episodes' : '← Back to Listing';
     this.errorEl.style.display = 'block';
     this.errorEl.innerHTML =
       '<div style="font-size:28px;font-weight:800;color:#dc303a;margin-bottom:10px;">Playback Issue</div>' +
@@ -194,7 +196,9 @@ export class PlayerOverlay {
       '<div class="inline-btn-group">' +
       '<button type="button" class="tv-btn primary" data-err-act="retry">↻ Retry Stream</button>' +
       '<button type="button" class="tv-btn" data-err-act="alt">🛡 Compatibility / Switch Format</button>' +
-      '<button type="button" class="tv-btn" data-err-act="back">← Back to Listing</button>' +
+      '<button type="button" class="tv-btn" data-err-act="back">' +
+      escapeHtml(backLabel) +
+      '</button>' +
       '</div>';
 
     var retryBtn = this.errorEl.querySelector('[data-err-act="retry"]') as HTMLElement;
@@ -304,6 +308,8 @@ export class PlayerOverlay {
       }
       if (code === TV_KEYS.LEFT) { moveSpatialFocus(this.errorEl, 'left'); e.preventDefault(); return true; }
       if (code === TV_KEYS.RIGHT) { moveSpatialFocus(this.errorEl, 'right'); e.preventDefault(); return true; }
+      if (code === TV_KEYS.UP) { moveSpatialFocus(this.errorEl, 'up'); e.preventDefault(); return true; }
+      if (code === TV_KEYS.DOWN) { moveSpatialFocus(this.errorEl, 'down'); e.preventDefault(); return true; }
       return false;
     }
 

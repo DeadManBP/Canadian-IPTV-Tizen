@@ -399,7 +399,21 @@ export class AppStorage {
       this.favourites = parsed.favourites
         .filter((f) => f && f.name && f.url)
         .map((f) => ({ name: f.name, url: f.url }));
+      for (var fi = 0; fi < this.favourites.length; fi++) {
+        var fv = this.favourites[fi];
+        var existingMeta = this.favMeta[fv.name];
+        if (!existingMeta) {
+          var isSeriesId = !/^https?:\/\//i.test(fv.url.trim()) || /\/series\//i.test(fv.url);
+          var isMovieUrl = /\/movie\//i.test(fv.url);
+          if (isSeriesId) {
+            this.favMeta[fv.name] = { logoUrl: '', streamId: fv.url, sourceLabel: 'TV Show' };
+          } else if (isMovieUrl) {
+            this.favMeta[fv.name] = { logoUrl: '', streamId: '', sourceLabel: 'Movie' };
+          }
+        }
+      }
       writeJsonLocal('favourites', this.favourites);
+      writeJsonLocal('fav_meta', this.favMeta);
     }
 
     if (typeof parsed.recentChannelsJson === 'string' && parsed.recentChannelsJson.length > 0) {

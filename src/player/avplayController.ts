@@ -44,9 +44,27 @@ export class AvPlayController {
     return !!(window.webapis && window.webapis.avplay);
   }
 
+  private formatErrorDetail(err: unknown): string {
+    if (!err) return 'Unknown playback error';
+    if (typeof err === 'string') return err;
+    if (err instanceof Error) return err.message || err.name || 'Playback error';
+    if (typeof err === 'object') {
+      var rec = err as Record<string, unknown>;
+      if (rec.message) return String(rec.message);
+      if (rec.name) return String(rec.name);
+      try {
+        return JSON.stringify(rec);
+      } catch (_e) {
+        return 'Playback error';
+      }
+    }
+    return String(err);
+  }
+
   public open(url: string, resumePosMs: number, compatMode: boolean): void {
     this.close();
-    this.currentUrl = url;
+    var cleanUrl = (url || '').trim();
+    this.currentUrl = cleanUrl;
     this.currentPosMs = resumePosMs > 0 ? resumePosMs : 0;
     this.currentDurMs = 0;
     this.currentSpeed = 1.0;
@@ -57,10 +75,15 @@ export class AvPlayController {
     this.lastProgressAt = Date.now();
     document.body.classList.add('player-active');
 
+    if (!/^https?:\/\//i.test(cleanUrl)) {
+      this.events.onError('Could not play stream — invalid or missing stream URL.');
+      return;
+    }
+
     if (this.hasNativeAvPlay()) {
-      this.startNativeAvPlay(url, this.currentPosMs, compatMode);
+      this.startNativeAvPlay(cleanUrl, this.currentPosMs, compatMode);
     } else {
-      this.startFallbackVideo(url, this.currentPosMs);
+      this.startFallbackVideo(cleanUrl, this.currentPosMs);
     }
   }
 
@@ -86,12 +109,18 @@ export class AvPlayController {
       }
 
       try {
+        av.setStreamingProperty('USER_AGENT', 'VLC/3.0.18 LibVLC/3.0.18');
+      } catch (_ignored) {
+        // optional
+      }
+
+      try {
         av.setTimeoutForBuffering(compat ? 18 : 10);
       } catch (_ignored) {
         // optional
       }
 
-      if (!compat) {
+      if (!compat && /\.(m3u8|mpd)(\?|$)|manifest/i.test(url)) {
         try {
           av.setStreamingProperty('ADAPTIVE_INFO', 'FIXED_MAX_RESOLUTION=3840X2160');
         } catch (_ignored) {
@@ -137,7 +166,7 @@ export class AvPlayController {
           this.lastSubtitleText = (text || '').replace(/<[^>]+>/g, '').trim();
         },
         onerror: (errType: string) => {
-          this.handlePlaybackFailure('AVPlay error: ' + errType);
+          this.handlePlaybackFailure('AVPlay error: ' + this.formatErrorDetail(errType));
         }
       });
 
@@ -145,11 +174,13 @@ export class AvPlayController {
       av.prepareAsync(
         () => {
           try {
+            var seekedBeforePlay = false;
             if (resumePosMs > 0) {
               try {
-                av.seekTo(resumePosMs);
+                av.seekTo(resumePosMs, () => {}, () => {});
+                seekedBeforePlay = true;
               } catch (_ignored) {
-                // ignore seek error on live streams
+                seekedBeforePlay = false;
               }
             }
             av.play();
@@ -157,18 +188,26 @@ export class AvPlayController {
             this.lastProgressAt = Date.now();
             this.events.onStateChange('PLAYING');
             this.startStallWatchdog();
+            if (resumePosMs > 0 && !seekedBeforePlay) {
+              window.setTimeout(() => {
+                if (!this.isPlaying) return;
+                try {
+                  av.seekTo(resumePosMs, () => {}, () => {});
+                } catch (_ignored) {
+                  // ignore non-seekable
+                }
+              }, 250);
+            }
           } catch (playErr) {
-            this.handlePlaybackFailure(
-              playErr instanceof Error ? playErr.message : String(playErr)
-            );
+            this.handlePlaybackFailure(this.formatErrorDetail(playErr));
           }
         },
         (prepErr: unknown) => {
-          this.handlePlaybackFailure(String(prepErr || 'Unable to prepare stream'));
+          this.handlePlaybackFailure(this.formatErrorDetail(prepErr) || 'Unable to prepare stream');
         }
       );
     } catch (err) {
-      this.handlePlaybackFailure(err instanceof Error ? err.message : String(err));
+      this.handlePlaybackFailure(this.formatErrorDetail(err));
     }
   }
 
@@ -235,11 +274,12 @@ export class AvPlayController {
     this.isPlaying = false;
     this.events.onBuffering(false, 0);
     this.stopStallWatchdog();
-    if (this.reconnectAttempts < this.maxReconnectAttempts && this.currentUrl) {
+    var attemptLimit = this.lastProgressMs > 0 ? this.maxReconnectAttempts : 1;
+    if (this.reconnectAttempts < attemptLimit && this.currentUrl) {
       this.reconnectAttempts++;
       var attempt = this.reconnectAttempts;
-      this.events.onReconnect(attempt, this.maxReconnectAttempts);
-      var delay = Math.min(8000, attempt * 1500);
+      this.events.onReconnect(attempt, attemptLimit);
+      var delay = Math.min(8000, attempt * 1200);
       this.reconnectTimer = window.setTimeout(() => {
         if (!this.currentUrl) return;
         if (this.hasNativeAvPlay()) {

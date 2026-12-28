@@ -2,11 +2,12 @@ import { probeStreamHealth } from '../api/http';
 import { loadFreeTvCatalog } from '../api/m3u';
 import {
   buildVodSortEntries,
+  fetchCombinedVodCatalog,
   fetchProgrammeDetails,
   fetchProviderLiveCatalog,
   fetchSeriesDetail,
   fetchShortEpgPair,
-  fetchXtreamVodCatalog,
+  hasVodSources,
   sortVodEntries
 } from '../api/xtream';
 import { DEMO_CHANNELS, VOD_SORT_OPTIONS } from '../store/constants';
@@ -23,7 +24,7 @@ import {
   ChannelItem,
   EpgPair,
   FreeTvCatalog,
-  NavSection,
+  PlayerBackTarget,
   PlayerSession,
   ProviderCategory,
   ProviderLiveCatalog,
@@ -41,7 +42,7 @@ export interface BrowseHost {
   storage: AppStorage;
   contentEl: HTMLElement;
   focusNavRail: () => void;
-  navigate: (section: NavSection, opts?: { forceRefresh?: boolean }) => void;
+  navigate: (section: PlayerBackTarget, opts?: { forceRefresh?: boolean }) => void;
   playSession: (session: PlayerSession) => void;
   getVersions: (name: string, url: string) => StreamVersionOption[];
   epgCache: Record<string, EpgPair>;
@@ -456,11 +457,11 @@ export function renderSearchScreen(host: BrowseHost): void {
       }
     }
 
-    var primarySrc = host.storage.getPrimaryXtreamSource();
-    if (primarySrc && (activeScope === 'ALL' || activeScope === 'MOVIES')) {
+    var vodAvailable = hasVodSources(host.storage);
+    if (vodAvailable && (activeScope === 'ALL' || activeScope === 'MOVIES')) {
       if (!vodMoviesCache) {
         try {
-          vodMoviesCache = await fetchXtreamVodCatalog(primarySrc, false, host.storage, false);
+          vodMoviesCache = await fetchCombinedVodCatalog(host.storage, false, false);
         } catch (_e) {
           // ignore
         }
@@ -481,10 +482,10 @@ export function renderSearchScreen(host: BrowseHost): void {
       }
     }
 
-    if (primarySrc && (activeScope === 'ALL' || activeScope === 'SERIES')) {
+    if (vodAvailable && (activeScope === 'ALL' || activeScope === 'SERIES')) {
       if (!vodSeriesCache) {
         try {
-          vodSeriesCache = await fetchXtreamVodCatalog(primarySrc, true, host.storage, false);
+          vodSeriesCache = await fetchCombinedVodCatalog(host.storage, true, false);
         } catch (_e) {
           // ignore
         }
@@ -496,7 +497,7 @@ export function renderSearchScreen(host: BrowseHost): void {
             hits.push({
               kind: 'SERIES',
               name: sr.name,
-              sub: 'TV Show' + (sr.rating ? ' • ★ ' + sr.rating : ''),
+              sub: 'TV Show • Seasons & Episodes' + (sr.rating ? ' • ★ ' + sr.rating : ''),
               urlOrId: sr.id,
               logo: sr.logo
             });
@@ -512,8 +513,9 @@ export function renderSearchScreen(host: BrowseHost): void {
       return;
     }
 
+    var resultRows: HTMLElement[] = [];
     for (var hi = 0; hi < hits.length; hi++) {
-      ((h: typeof hits[0]) => {
+      ((h: typeof hits[0], rIdx: number) => {
         var row = document.createElement('button');
         row.type = 'button';
         row.className = 'media-row';
@@ -531,10 +533,10 @@ export function renderSearchScreen(host: BrowseHost): void {
 
         var badge = document.createElement('div');
         badge.className = 'action-row-badge';
-        badge.textContent = h.kind === 'SERIES' ? 'EPISODES' : '▶ PLAY';
+        badge.textContent = h.kind === 'SERIES' ? 'SEASONS ▸' : '▶ PLAY';
         row.appendChild(badge);
 
-        row.addEventListener('click', () => {
+        var openHit = () => {
           if (h.kind === 'SERIES') {
             openSeriesDetailScreen(host, h.name, h.urlOrId);
             return;
@@ -550,9 +552,36 @@ export function renderSearchScreen(host: BrowseHost): void {
             streamId: h.streamId,
             backSection: 'SEARCH'
           });
+        };
+
+        attachLongPressOk(row, openHit, openHit);
+        row.addEventListener('keydown', (e: KeyboardEvent) => {
+          var code = e.keyCode || e.which;
+          if (code === TV_KEYS.UP) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (rIdx > 0) {
+              focusElement(resultRows[rIdx - 1]);
+              resultRows[rIdx - 1].scrollIntoView({ block: 'nearest' });
+            } else {
+              focusElement(inp);
+            }
+          } else if (code === TV_KEYS.DOWN) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (rIdx < resultRows.length - 1) {
+              focusElement(resultRows[rIdx + 1]);
+              resultRows[rIdx + 1].scrollIntoView({ block: 'nearest' });
+            }
+          } else if (code === TV_KEYS.LEFT) {
+            e.preventDefault();
+            e.stopPropagation();
+            host.focusNavRail();
+          }
         });
+        resultRows.push(row);
         resultsHost.appendChild(row);
-      })(hits[hi]);
+      })(hits[hi], hi);
     }
   };
 
@@ -570,7 +599,18 @@ export function renderSearchScreen(host: BrowseHost): void {
       runSearch();
     } else if (code === TV_KEYS.LEFT && inp.selectionStart === 0) {
       e.preventDefault();
+      e.stopPropagation();
       host.focusNavRail();
+    } else if (code === TV_KEYS.DOWN) {
+      e.preventDefault();
+      e.stopPropagation();
+      var firstRes = resultsHost.querySelector('.media-row') as HTMLElement | null;
+      if (firstRes) focusElement(firstRes);
+      else focusElement(goBtn);
+    } else if (code === TV_KEYS.UP) {
+      e.preventDefault();
+      e.stopPropagation();
+      focusElement((scopeRow.querySelector('.tv-btn.active') || scopeRow.firstElementChild) as HTMLElement);
     }
   });
 
@@ -1652,7 +1692,7 @@ function playVodWithResumeCheck(
   title: string,
   url: string,
   subtitle: string,
-  backSection: NavSection,
+  backSection: PlayerBackTarget,
   seriesMeta?: PlayerSession['seriesNextEpisode']
 ): void {
   var prog = host.storage.getVodProgress(url);
@@ -1693,17 +1733,16 @@ export async function renderVodCatalogScreen(
   series: boolean,
   forceRefresh?: boolean
 ): Promise<void> {
-  var section: NavSection = series ? 'SERIES' : 'MOVIES';
-  var primary = host.storage.getPrimaryXtreamSource();
+  var section: PlayerBackTarget = series ? 'SERIES' : 'MOVIES';
 
-  if (!primary) {
+  if (!hasVodSources(host.storage)) {
     host.contentEl.innerHTML =
       '<div class="page-scroll">' +
       '<div class="page-section-tag">' +
       section +
-      '</div><div class="page-heading">Xtream Account Required</div>' +
-      '<div class="page-subtitle" style="margin:10px 0 18px 0;">Connect an Xtream Codes account in Sources to browse ' +
-      section.toLowerCase() +
+      '</div><div class="page-heading">IPTV Source Required</div>' +
+      '<div class="page-subtitle" style="margin:10px 0 18px 0;">Connect an Xtream Codes account or M3U playlist in Sources to browse ' +
+      (series ? 'TV shows' : 'movies') +
       '.</div>' +
       '<button type="button" class="tv-btn primary" id="vod-add-src">+ Open Sources</button></div>';
     var btn = document.getElementById('vod-add-src') as HTMLElement;
@@ -1713,14 +1752,17 @@ export async function renderVodCatalogScreen(
   }
 
   host.contentEl.innerHTML =
-    '<div class="page-scroll"><div class="page-heading">' +
+    '<div class="page-scroll" id="vod-loading-sentinel"><div class="page-heading">' +
     (series ? 'TV Shows' : 'Movies') +
     '</div><div class="page-subtitle" style="margin-top:10px;">Loading provider catalogue…</div></div>';
+  var loadingSentinel = document.getElementById('vod-loading-sentinel');
 
   var catalog: VodCatalog;
   try {
-    catalog = await fetchXtreamVodCatalog(primary, series, host.storage, !!forceRefresh);
+    catalog = await fetchCombinedVodCatalog(host.storage, series, !!forceRefresh);
+    if (loadingSentinel && !host.contentEl.contains(loadingSentinel)) return;
   } catch (err) {
+    if (loadingSentinel && !host.contentEl.contains(loadingSentinel)) return;
     host.contentEl.innerHTML =
       '<div class="page-scroll"><div class="page-heading">Could Not Load Catalogue</div>' +
       '<div class="page-subtitle text-red" style="margin:10px 0 16px 0;">' +
@@ -1729,6 +1771,30 @@ export async function renderVodCatalogScreen(
     var rBtn = document.getElementById('vod-retry') as HTMLElement;
     rBtn.addEventListener('click', () => renderVodCatalogScreen(host, series, true));
     focusElement(rBtn);
+    return;
+  }
+
+  if (catalog.items.length === 0) {
+    host.contentEl.innerHTML =
+      '<div class="page-scroll">' +
+      '<div class="page-section-tag">' +
+      section +
+      '</div><div class="page-heading">No ' +
+      (series ? 'TV Shows' : 'Movies') +
+      ' Found</div>' +
+      '<div class="page-subtitle" style="margin:10px 0 18px 0;">Your active playlist returned no ' +
+      (series
+        ? 'series entries (Xtream series or M3U /series/ & SxxExx episodes).'
+        : 'movie VOD entries.') +
+      '</div><div class="inline-btn-group">' +
+      '<button type="button" class="tv-btn primary" id="vod-empty-refresh">↻ Refresh</button>' +
+      '<button type="button" class="tv-btn" id="vod-empty-src">⊞ Sources</button>' +
+      '</div></div>';
+    var erBtn = document.getElementById('vod-empty-refresh') as HTMLElement;
+    var esBtn = document.getElementById('vod-empty-src') as HTMLElement;
+    erBtn.addEventListener('click', () => renderVodCatalogScreen(host, series, true));
+    esBtn.addEventListener('click', () => host.navigate('PROVIDER'));
+    focusElement(erBtn);
     return;
   }
 
@@ -1747,24 +1813,47 @@ export async function renderVodCatalogScreen(
     if (ent.item.category) catCounts[ent.item.category] = (catCounts[ent.item.category] || 0) + 1;
   }
 
-  var catOptions: Array<{ id: string; label: string; shortLabel: string }> = [
-    { id: '', label: 'All Categories (' + allEntries.length + ')', shortLabel: 'All Categories' },
-    { id: '__FAV__', label: '★ My List (' + favCnt + ')', shortLabel: '★ My List' }
+  var catEntries: Array<{ id: string; name: string; count: number }> = [
+    { id: '', name: series ? 'All TV Shows' : 'All Movies', count: allEntries.length },
+    { id: '__FAV__', name: '★  My List', count: favCnt }
   ];
   for (var cIdx = 0; cIdx < catalog.categories.length; cIdx++) {
     var cat = catalog.categories[cIdx];
     var cnt = catCounts[cat.id] || 0;
     if (cnt > 0) {
-      catOptions.push({ id: cat.id, label: cat.name + ' (' + cnt + ')', shortLabel: cat.name });
+      catEntries.push({ id: cat.id, name: cat.name, count: cnt });
     }
   }
 
   var currentSort: VodSortMode = host.storage.getVodSortMode(series);
   var currentCat = (series ? settings.series_selected_cat : settings.movies_selected_cat) || '';
+  if (currentCat && !catEntries.some((c) => c.id === currentCat)) {
+    currentCat = '';
+  }
+
+  var workspace = document.createElement('div');
+  workspace.className = 'guide-workspace';
+
+  var catPane = document.createElement('div');
+  catPane.className = 'cat-pane';
+  var catHeader = document.createElement('div');
+  catHeader.className = 'cat-header';
+  catHeader.innerHTML =
+    '<span class="cat-header-title">' +
+    (series ? 'SHOW CATEGORIES' : 'MOVIE CATEGORIES') +
+    '</span><span class="cat-row-count">' +
+    allEntries.length +
+    '</span>';
+  var catListEl = document.createElement('div');
+  catListEl.className = 'cat-list';
+  catPane.appendChild(catHeader);
+  catPane.appendChild(catListEl);
+  workspace.appendChild(catPane);
 
   var root = document.createElement('div');
   root.className = 'guide-content';
   root.style.padding = '22px 28px';
+  workspace.appendChild(root);
 
   var header = document.createElement('div');
   header.className = 'page-header';
@@ -1775,15 +1864,11 @@ export async function renderVodCatalogScreen(
     '</div><div class="page-heading">' +
     (series ? 'TV Shows' : 'Movies') +
     '</div><div class="page-subtitle" id="vod-sub"></div></div>' +
-    '<button type="button" class="tv-btn muted" id="vod-reload">↻ Refresh Catalogue</button>';
-  root.appendChild(header);
-
-  var primaryRow = document.createElement('div');
-  primaryRow.className = 'controls-row';
-  primaryRow.innerHTML =
+    '<div class="guide-btn-row">' +
     '<button type="button" class="tv-btn" id="vod-sort-btn"></button>' +
-    '<button type="button" class="tv-btn" id="vod-cat-btn"></button>';
-  root.appendChild(primaryRow);
+    '<button type="button" class="tv-btn muted" id="vod-reload">↻ Refresh</button>' +
+    '</div>';
+  root.appendChild(header);
 
   var quickRow = document.createElement('div');
   quickRow.className = 'controls-row';
@@ -1804,30 +1889,129 @@ export async function renderVodCatalogScreen(
   root.appendChild(listWrap);
 
   host.contentEl.innerHTML = '';
-  host.contentEl.appendChild(root);
+  host.contentEl.appendChild(workspace);
 
   var subEl = document.getElementById('vod-sub')!;
   var sortBtn = document.getElementById('vod-sort-btn')!;
-  var catBtn = document.getElementById('vod-cat-btn')!;
   var reloadBtn = document.getElementById('vod-reload')!;
   var vList: VirtualList<(typeof allEntries)[0]> | null = null;
   var displayList: typeof allEntries = [];
 
+  var focusActiveCategory = () => {
+    var activeCatBtn = (catListEl.querySelector('.cat-row.active') ||
+      catListEl.firstElementChild) as HTMLElement | null;
+    focusElement(activeCatBtn);
+  };
+
+  var renderCategories = () => {
+    var updatedFav = 0;
+    for (var fi = 0; fi < allEntries.length; fi++) {
+      if (host.storage.isFavourite(allEntries[fi].item.name)) updatedFav++;
+    }
+    catEntries[1].count = updatedFav;
+    catListEl.innerHTML = '';
+    for (var idx = 0; idx < catEntries.length; idx++) {
+      ((entry: { id: string; name: string; count: number }, rowIdx: number) => {
+        var cBtn = document.createElement('button');
+        cBtn.type = 'button';
+        cBtn.className = 'cat-row' + (entry.id === currentCat ? ' active' : '');
+        cBtn.innerHTML =
+          '<span class="cat-row-label">' +
+          escapeHtml(entry.name) +
+          '</span><span class="cat-row-count">' +
+          entry.count +
+          '</span>';
+        cBtn.addEventListener('click', () => {
+          currentCat = entry.id;
+          renderCategories();
+          applySortAndFilter(true);
+        });
+        cBtn.addEventListener('keydown', (e: KeyboardEvent) => {
+          var code = e.keyCode || e.which;
+          if (code === TV_KEYS.LEFT) {
+            e.preventDefault();
+            e.stopPropagation();
+            host.focusNavRail();
+          } else if (code === TV_KEYS.RIGHT) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (vList && displayList.length > 0) {
+              vList.focusIndex(vList.getFocusedIndex(), true);
+            } else {
+              focusElement(sortBtn);
+            }
+          } else if (code === TV_KEYS.UP) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (rowIdx > 0) {
+              var prevCat = catListEl.children[rowIdx - 1] as HTMLElement;
+              focusElement(prevCat);
+              prevCat.scrollIntoView({ block: 'nearest' });
+            }
+          } else if (code === TV_KEYS.DOWN) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (rowIdx < catEntries.length - 1) {
+              var nextCat = catListEl.children[rowIdx + 1] as HTMLElement;
+              focusElement(nextCat);
+              nextCat.scrollIntoView({ block: 'nearest' });
+            }
+          }
+        });
+        catListEl.appendChild(cBtn);
+      })(catEntries[idx], idx);
+    }
+  };
+
   var syncControls = () => {
     sortBtn.textContent = '↕  Sort: ' + vodSortLabel(currentSort) + ' ▾';
-    var catObj = catOptions.find((c) => c.id === currentCat) || catOptions[0];
-    catBtn.textContent = '☰  ' + catObj.shortLabel + ' ▾';
-    catBtn.className = 'tv-btn' + (currentCat ? ' active' : '');
     var qEls = quickRow.querySelectorAll('[data-sort-key]');
     for (var i = 0; i < qEls.length; i++) {
       var b = qEls[i] as HTMLElement;
       b.className = 'tv-btn' + (b.dataset.sortKey === currentSort ? ' active' : '');
     }
+    var catObj = catEntries.find((c) => c.id === currentCat) || catEntries[0];
     subEl.textContent =
-      displayList.length + ' of ' + allEntries.length + ' titles • ' + vodSortLabel(currentSort);
+      displayList.length +
+      ' of ' +
+      allEntries.length +
+      ' ' +
+      (series ? 'shows' : 'movies') +
+      ' • ' +
+      catObj.name +
+      ' • ' +
+      vodSortLabel(currentSort);
   };
 
-  var applySortAndFilter = (focusList: boolean) => {
+  var openEntryOptions = (entry: (typeof allEntries)[0]) => {
+    var isFav = host.storage.isFavourite(entry.item.name);
+    showMenu('★', entry.item.name, [
+      { label: series ? '📺  Open Seasons & Episodes' : '▶  Play Movie' },
+      { label: isFav ? '☆  Remove from My List' : '★  Add to My List' }
+    ]).then((choice) => {
+      if (choice === 0) {
+        if (series) openSeriesDetailScreen(host, entry.item.name, entry.item.id);
+        else playVodWithResumeCheck(host, entry.item.name, entry.item.url, entry.displaySubtitle, 'MOVIES');
+      } else if (choice === 1) {
+        host.storage.setFavourite(
+          entry.item.name,
+          entry.item.url,
+          {
+            logoUrl: entry.item.logo,
+            streamId: entry.item.id,
+            sourceLabel: series ? 'TV Show' : 'Movie'
+          },
+          !isFav
+        );
+        renderCategories();
+        if (vList) vList.refreshVisible();
+        showToast(isFav ? 'Removed from My List' : 'Added to My List ★');
+      }
+    });
+  };
+
+  var applySortAndFilter = (focusList: boolean, matchLastOpened?: boolean) => {
+    var listHadFocus = !!(vList && listWrap.contains(document.activeElement));
     host.storage.setVodSortMode(series, currentSort);
     host.storage.updateSettings(
       series ? { series_selected_cat: currentCat } : { movies_selected_cat: currentCat }
@@ -1840,14 +2024,29 @@ export async function renderVodCatalogScreen(
     sortVodEntries(displayList, currentSort);
     syncControls();
 
+    var startIdx = 0;
+    if (matchLastOpened) {
+      var stNow = host.storage.getSettings();
+      var matchTarget = series ? stNow.last_opened_series_id || '' : host.lastPlayingUrl || '';
+      if (matchTarget) {
+        for (var mi = 0; mi < displayList.length; mi++) {
+          if (series ? displayList[mi].item.id === matchTarget : displayList[mi].item.url === matchTarget) {
+            startIdx = mi;
+            break;
+          }
+        }
+      }
+    }
+
     if (!vList) {
       vList = new VirtualList({
         container: listWrap,
         items: displayList,
         rowHeight: window.innerWidth >= 1400 ? 124 : 90,
+        initialIndex: startIdx,
         renderRow: (entry, _idx, el) => {
-          var prog = host.storage.getVodProgress(entry.item.url);
-          var badgeText = series ? 'EPISODES' : '▶ PLAY';
+          var prog = !series ? host.storage.getVodProgress(entry.item.url) : null;
+          var badgeText = series ? 'SEASONS ▸' : '▶ PLAY';
           if (!series && prog && prog.watched) badgeText = '✓ WATCHED';
           else if (!series && host.storage.hasResumePoint(prog)) {
             badgeText = '▶ ' + formatDurationMs(prog!.pos);
@@ -1898,43 +2097,24 @@ export async function renderVodCatalogScreen(
             playVodWithResumeCheck(host, entry.item.name, entry.item.url, entry.displaySubtitle, 'MOVIES');
           }
         },
-        onLongPress: (entry) => {
-          var isFav = host.storage.isFavourite(entry.item.name);
-          showMenu('★', entry.item.name, [
-            { label: isFav ? '☆  Remove from My List' : '★  Add to My List' },
-            { label: series ? '📺  Browse Seasons & Episodes' : '▶  Play Movie' }
-          ]).then((choice) => {
-            if (choice === 0) {
-              host.storage.setFavourite(
-                entry.item.name,
-                entry.item.url,
-                {
-                  logoUrl: entry.item.logo,
-                  streamId: entry.item.id,
-                  sourceLabel: series ? 'TV Show' : 'Movie'
-                },
-                !isFav
-              );
-              if (vList) vList.refreshVisible();
-              showToast(isFav ? 'Removed from My List' : 'Added to My List ★');
-            } else if (choice === 1) {
-              if (series) openSeriesDetailScreen(host, entry.item.name, entry.item.id);
-              else playVodWithResumeCheck(host, entry.item.name, entry.item.url, entry.displaySubtitle, 'MOVIES');
-            }
-          });
-        },
-        onLeft: () => host.focusNavRail(),
+        onLongPress: (entry) => openEntryOptions(entry),
+        onRight: (entry) => openEntryOptions(entry),
+        onLeft: () => focusActiveCategory(),
         onTop: () => {
           var chip = (quickRow.querySelector('.tv-btn.active') || quickRow.firstElementChild) as HTMLElement | null;
           focusElement(chip);
         }
       });
     } else {
-      vList.setItems(displayList, 0);
+      vList.setItems(displayList, startIdx, focusList || listHadFocus);
     }
 
-    if (focusList && displayList.length > 0 && vList) {
-      vList.focusIndex(0, true);
+    if (focusList || listHadFocus) {
+      if (displayList.length > 0 && vList) {
+        vList.focusIndex(startIdx, true);
+      } else {
+        focusActiveCategory();
+      }
     }
   };
 
@@ -1946,19 +2126,6 @@ export async function renderVodCatalogScreen(
     ).then((idx) => {
       if (idx !== null && VOD_SORT_OPTIONS[idx]) {
         currentSort = VOD_SORT_OPTIONS[idx].key;
-        applySortAndFilter(false);
-      }
-    });
-  });
-
-  catBtn.addEventListener('click', () => {
-    showMenu(
-      '☰',
-      series ? 'TV Show Categories' : 'Movie Categories',
-      catOptions.map((c) => ({ label: c.label, checked: c.id === currentCat }))
-    ).then((idx) => {
-      if (idx !== null && catOptions[idx]) {
-        currentCat = catOptions[idx].id;
         applySortAndFilter(false);
       }
     });
@@ -1977,7 +2144,7 @@ export async function renderVodCatalogScreen(
           e.preventDefault();
           e.stopPropagation();
           if (qIdx > 0) focusElement(qButtons[qIdx - 1] as HTMLElement);
-          else host.focusNavRail();
+          else focusActiveCategory();
         } else if (code === TV_KEYS.RIGHT) {
           e.preventDefault();
           e.stopPropagation();
@@ -1985,7 +2152,7 @@ export async function renderVodCatalogScreen(
         } else if (code === TV_KEYS.UP) {
           e.preventDefault();
           e.stopPropagation();
-          focusElement(qIdx === 0 ? sortBtn : catBtn);
+          focusElement(sortBtn);
         } else if (code === TV_KEYS.DOWN) {
           e.preventDefault();
           e.stopPropagation();
@@ -1997,46 +2164,46 @@ export async function renderVodCatalogScreen(
 
   sortBtn.addEventListener('keydown', (e: KeyboardEvent) => {
     var code = e.keyCode || e.which;
-    if (code === TV_KEYS.LEFT) { e.preventDefault(); e.stopPropagation(); host.focusNavRail(); }
-    else if (code === TV_KEYS.RIGHT) { e.preventDefault(); e.stopPropagation(); focusElement(catBtn); }
-    else if (code === TV_KEYS.UP) { e.preventDefault(); e.stopPropagation(); focusElement(reloadBtn); }
-    else if (code === TV_KEYS.DOWN) { e.preventDefault(); e.stopPropagation(); focusElement(qButtons[0] as HTMLElement); }
-  });
-  catBtn.addEventListener('keydown', (e: KeyboardEvent) => {
-    var code = e.keyCode || e.which;
-    if (code === TV_KEYS.LEFT) { e.preventDefault(); e.stopPropagation(); focusElement(sortBtn); }
+    if (code === TV_KEYS.LEFT) { e.preventDefault(); e.stopPropagation(); focusActiveCategory(); }
     else if (code === TV_KEYS.RIGHT) { e.preventDefault(); e.stopPropagation(); focusElement(reloadBtn); }
-    else if (code === TV_KEYS.UP) { e.preventDefault(); e.stopPropagation(); focusElement(reloadBtn); }
-    else if (code === TV_KEYS.DOWN) { e.preventDefault(); e.stopPropagation(); focusElement((qButtons[1] || qButtons[0]) as HTMLElement); }
+    else if (code === TV_KEYS.DOWN) { e.preventDefault(); e.stopPropagation(); focusElement(qButtons[0] as HTMLElement); }
   });
   reloadBtn.addEventListener('keydown', (e: KeyboardEvent) => {
     var code = e.keyCode || e.which;
-    if (code === TV_KEYS.LEFT) { e.preventDefault(); e.stopPropagation(); focusElement(catBtn); }
-    else if (code === TV_KEYS.DOWN) { e.preventDefault(); e.stopPropagation(); focusElement(catBtn); }
+    if (code === TV_KEYS.LEFT) { e.preventDefault(); e.stopPropagation(); focusElement(sortBtn); }
+    else if (code === TV_KEYS.DOWN) { e.preventDefault(); e.stopPropagation(); focusElement((qButtons[qButtons.length - 1] || qButtons[0]) as HTMLElement); }
   });
 
   reloadBtn.addEventListener('click', () => renderVodCatalogScreen(host, series, true));
-  applySortAndFilter(true);
+  renderCategories();
+  applySortAndFilter(true, true);
 }
 
 export async function openSeriesDetailScreen(
   host: BrowseHost,
   seriesName: string,
-  seriesId: string
+  seriesId: string,
+  restoreEpisodeFocus?: boolean
 ): Promise<void> {
   var primary = host.storage.getPrimaryXtreamSource();
-  if (!primary) return;
+  if (!primary && seriesId.indexOf('m3u_series:') !== 0) {
+    showMessage('📺', seriesName, 'Connect an Xtream Codes account in Sources to open episodes.');
+    return;
+  }
 
   host.storage.updateSettings({ last_opened_series_id: seriesId, last_opened_series_name: seriesName });
   host.contentEl.innerHTML =
-    '<div class="page-scroll"><div class="page-heading">' +
+    '<div class="page-scroll" id="series-detail-loading"><div class="page-heading">' +
     escapeHtml(seriesName) +
     '</div><div class="page-subtitle" style="margin-top:10px;">Loading seasons & episodes…</div></div>';
+  var loadingSentinel = document.getElementById('series-detail-loading');
 
   var detail: SeriesDetail;
   try {
-    detail = await fetchSeriesDetail(primary, seriesId, seriesName);
+    detail = await fetchSeriesDetail(primary, seriesId, seriesName, host.storage);
+    if (loadingSentinel && !host.contentEl.contains(loadingSentinel)) return;
   } catch (err) {
+    if (loadingSentinel && !host.contentEl.contains(loadingSentinel)) return;
     host.contentEl.innerHTML =
       '<div class="page-scroll"><div class="page-heading">Could Not Load Series</div>' +
       '<div class="page-subtitle text-red" style="margin:10px 0 16px 0;">' +
@@ -2046,6 +2213,23 @@ export async function openSeriesDetailScreen(
     bk.addEventListener('click', () => host.navigate('SERIES'));
     focusElement(bk);
     return;
+  }
+
+  if (detail.seasons.length === 0) {
+    host.contentEl.innerHTML =
+      '<div class="page-scroll"><div class="page-heading">' +
+      escapeHtml(detail.name) +
+      '</div><div class="page-subtitle" style="margin:10px 0 16px 0;">Your provider returned no playable episodes for this series.</div>' +
+      '<button type="button" class="tv-btn primary" id="ser-empty-back">← Back to TV Shows</button></div>';
+    var emptyBk = document.getElementById('ser-empty-back') as HTMLElement;
+    emptyBk.addEventListener('click', () => host.navigate('SERIES'));
+    focusElement(emptyBk);
+    return;
+  }
+
+  var totalEpCount = 0;
+  for (var siCount = 0; siCount < detail.seasons.length; siCount++) {
+    totalEpCount += detail.seasons[siCount].episodes.length;
   }
 
   var wrap = document.createElement('div');
@@ -2058,7 +2242,30 @@ export async function openSeriesDetailScreen(
   backBtn.className = 'tv-btn';
   backBtn.textContent = '← Back to TV Shows';
   backBtn.addEventListener('click', () => host.navigate('SERIES'));
+
+  var favBtn = document.createElement('button');
+  favBtn.type = 'button';
+  favBtn.className = 'tv-btn';
+  var syncFavBtn = () => {
+    var favNow = host.storage.isFavourite(detail.name);
+    favBtn.textContent = favNow ? '★  In My List' : '☆  Add to My List';
+    favBtn.className = 'tv-btn' + (favNow ? ' active' : '');
+  };
+  syncFavBtn();
+  favBtn.addEventListener('click', () => {
+    var favNow = host.storage.isFavourite(detail.name);
+    host.storage.setFavourite(
+      detail.name,
+      detail.seriesId,
+      { logoUrl: detail.cover, streamId: detail.seriesId, sourceLabel: 'TV Show' },
+      !favNow
+    );
+    syncFavBtn();
+    showToast(!favNow ? 'Added to My List ★' : 'Removed from My List');
+  });
+
   topRow.appendChild(backBtn);
+  topRow.appendChild(favBtn);
   wrap.appendChild(topRow);
 
   var infoRow = document.createElement('div');
@@ -2072,12 +2279,27 @@ export async function openSeriesDetailScreen(
     '<div class="page-heading">' +
     escapeHtml(detail.name) +
     '</div><div class="page-subtitle">' +
-    escapeHtml([detail.genre, detail.rating ? '★ ' + detail.rating : ''].filter(Boolean).join(' • ')) +
-    '</div><div class="text-muted" style="font-size:14px;margin-top:8px;">' +
+    escapeHtml(
+      [
+        detail.seasons.length + ' Season' + (detail.seasons.length === 1 ? '' : 's'),
+        totalEpCount + ' Episodes',
+        detail.genre,
+        detail.rating ? '★ ' + detail.rating : ''
+      ]
+        .filter(Boolean)
+        .join(' • ')
+    ) +
+    '</div><div class="text-muted" style="font-size:16px;margin-top:8px;">' +
     escapeHtml(detail.plot) +
     '</div>';
   infoRow.appendChild(metaBox);
   wrap.appendChild(infoRow);
+
+  var seasonsLabel = document.createElement('div');
+  seasonsLabel.className = 'page-section-tag';
+  seasonsLabel.style.marginBottom = '8px';
+  seasonsLabel.textContent = 'SEASONS (SELECT TO VIEW EPISODES)';
+  wrap.appendChild(seasonsLabel);
 
   var seasonsRow = document.createElement('div');
   seasonsRow.className = 'controls-row';
@@ -2086,30 +2308,85 @@ export async function openSeriesDetailScreen(
   var epHost = document.createElement('div');
   wrap.appendChild(epHost);
 
-  var activeSeason = detail.seasons[0] ? detail.seasons[0].seasonKey : '';
+  var savedSeason = host.storage.getSettings().last_opened_series_season || '';
+  var activeSeason =
+    restoreEpisodeFocus && savedSeason && detail.seasons.some((x) => x.seasonKey === savedSeason)
+      ? savedSeason
+      : detail.seasons[0].seasonKey;
 
-  var renderSeasons = () => {
+  var focusActiveSeasonTab = () => {
+    var activeTab = (seasonsRow.querySelector('.tv-btn.active') ||
+      seasonsRow.firstElementChild) as HTMLElement | null;
+    if (activeTab) {
+      focusElement(activeTab);
+      activeTab.scrollIntoView({ block: 'nearest' });
+    }
+  };
+
+  backBtn.addEventListener('keydown', (e: KeyboardEvent) => {
+    var code = e.keyCode || e.which;
+    if (code === TV_KEYS.LEFT) { e.preventDefault(); e.stopPropagation(); host.focusNavRail(); }
+    else if (code === TV_KEYS.RIGHT) { e.preventDefault(); e.stopPropagation(); focusElement(favBtn); }
+    else if (code === TV_KEYS.DOWN) { e.preventDefault(); e.stopPropagation(); focusActiveSeasonTab(); }
+  });
+  favBtn.addEventListener('keydown', (e: KeyboardEvent) => {
+    var code = e.keyCode || e.which;
+    if (code === TV_KEYS.LEFT) { e.preventDefault(); e.stopPropagation(); focusElement(backBtn); }
+    else if (code === TV_KEYS.DOWN) { e.preventDefault(); e.stopPropagation(); focusActiveSeasonTab(); }
+  });
+
+  var renderSeasons = (preserveFocus?: boolean) => {
     seasonsRow.innerHTML = '';
+    var sBtns: HTMLElement[] = [];
     for (var s = 0; s < detail.seasons.length; s++) {
-      ((seas: (typeof detail.seasons)[0]) => {
+      ((seas: (typeof detail.seasons)[0], sIdx: number) => {
         var b = document.createElement('button');
         b.type = 'button';
         b.className = 'tv-btn' + (seas.seasonKey === activeSeason ? ' active' : '');
         b.textContent = seas.label + ' (' + seas.episodes.length + ')';
         b.addEventListener('click', () => {
           activeSeason = seas.seasonKey;
-          renderSeasons();
+          host.storage.updateSettings({ last_opened_series_season: activeSeason });
+          renderSeasons(true);
           renderEpisodes();
         });
+        b.addEventListener('keydown', (e: KeyboardEvent) => {
+          var code = e.keyCode || e.which;
+          if (code === TV_KEYS.LEFT) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (sIdx > 0) focusElement(sBtns[sIdx - 1]);
+            else host.focusNavRail();
+          } else if (code === TV_KEYS.RIGHT) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (sIdx < sBtns.length - 1) focusElement(sBtns[sIdx + 1]);
+          } else if (code === TV_KEYS.UP) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!moveSpatialFocus(seasonsRow, 'up')) focusElement(backBtn);
+          } else if (code === TV_KEYS.DOWN) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!moveSpatialFocus(seasonsRow, 'down')) {
+              focusElement(epHost.querySelector('.action-row') as HTMLElement);
+            }
+          }
+        });
+        sBtns.push(b);
         seasonsRow.appendChild(b);
-      })(detail.seasons[s]);
+      })(detail.seasons[s], s);
     }
+    if (preserveFocus) focusActiveSeasonTab();
   };
 
-  var renderEpisodes = () => {
+  var renderEpisodes = (): HTMLElement | null => {
     epHost.innerHTML = '';
     var seas = detail.seasons.find((x) => x.seasonKey === activeSeason);
-    if (!seas) return;
+    if (!seas) return null;
+    var epRows: HTMLElement[] = [];
+    var restoreTarget: HTMLElement | null = null;
+
     for (var i = 0; i < seas.episodes.length; i++) {
       ((ep: (typeof seas.episodes)[0], idx: number) => {
         var prog = host.storage.getVodProgress(ep.url);
@@ -2130,7 +2407,13 @@ export async function openSeriesDetailScreen(
           '</div></div><div class="action-row-badge">' +
           badgeText +
           '</div>';
-        row.addEventListener('click', () => {
+
+        var launchEp = (ignoreResume?: boolean) => {
+          host.storage.updateSettings({
+            last_opened_series_id: detail.seriesId,
+            last_opened_series_name: detail.name,
+            last_opened_series_season: seas!.seasonKey
+          });
           var nextEp = seas!.episodes[idx + 1];
           var nextMeta = nextEp
             ? {
@@ -2140,35 +2423,113 @@ export async function openSeriesDetailScreen(
                 episode: nextEp
               }
             : undefined;
-          playVodWithResumeCheck(
-            host,
-            detail.name + ' • E' + ep.episodeNum + ' ' + ep.title,
-            ep.url,
-            'Season ' + seas!.seasonKey + ' Episode ' + ep.episodeNum,
-            'SERIES',
-            nextMeta
-          );
+          var epTitle = detail.name + ' • S' + seas!.seasonKey + 'E' + ep.episodeNum + ' ' + ep.title;
+          var epSub = 'Season ' + seas!.seasonKey + ' Episode ' + ep.episodeNum;
+          if (ignoreResume) {
+            host.playSession({
+              title: epTitle,
+              url: ep.url,
+              subtitle: epSub,
+              isVod: true,
+              resumePosMs: 0,
+              backSection: 'SERIES_DETAIL',
+              seriesNextEpisode: nextMeta
+            });
+          } else {
+            playVodWithResumeCheck(host, epTitle, ep.url, epSub, 'SERIES_DETAIL', nextMeta);
+          }
+        };
+
+        var openEpOptions = () => {
+          var epProg = host.storage.getVodProgress(ep.url);
+          var watched = !!(epProg && epProg.watched);
+          showMenu('📺', 'E' + ep.episodeNum + ' • ' + ep.title, [
+            { label: '▶  Play Episode' },
+            { label: '↻  Play from Beginning' },
+            { label: watched ? '○  Mark Unwatched' : '✓  Mark Watched' }
+          ]).then((choice) => {
+            if (choice === 0) launchEp(false);
+            else if (choice === 1) launchEp(true);
+            else if (choice === 2) {
+              host.storage.saveVodProgress(ep.url, watched ? 0 : 60000, watched ? 0 : 60000);
+              renderEpisodes();
+              focusElement(epRows[idx] || epHost.firstElementChild as HTMLElement);
+            }
+          });
+        };
+
+        attachLongPressOk(row, () => launchEp(false), openEpOptions);
+        row.addEventListener('keydown', (e: KeyboardEvent) => {
+          var code = e.keyCode || e.which;
+          if (code === TV_KEYS.UP) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (idx > 0) {
+              focusElement(epRows[idx - 1]);
+              epRows[idx - 1].scrollIntoView({ block: 'nearest' });
+            } else {
+              focusActiveSeasonTab();
+            }
+          } else if (code === TV_KEYS.DOWN) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (idx < epRows.length - 1) {
+              focusElement(epRows[idx + 1]);
+              epRows[idx + 1].scrollIntoView({ block: 'nearest' });
+            }
+          } else if (code === TV_KEYS.LEFT) {
+            e.preventDefault();
+            e.stopPropagation();
+            host.focusNavRail();
+          } else if (code === TV_KEYS.RIGHT || code === TV_KEYS.INFO) {
+            e.preventDefault();
+            e.stopPropagation();
+            openEpOptions();
+          }
         });
+        if (host.lastPlayingUrl && ep.url === host.lastPlayingUrl) {
+          restoreTarget = row;
+        }
+        epRows.push(row);
         epHost.appendChild(row);
       })(seas.episodes[i], i);
     }
+    return restoreTarget;
   };
 
   host.contentEl.innerHTML = '';
   host.contentEl.appendChild(wrap);
-  renderSeasons();
-  renderEpisodes();
-  focusElement(epHost.querySelector('.action-row') as HTMLElement || backBtn);
+  renderSeasons(false);
+  var restoredEp = renderEpisodes();
+  if (restoreEpisodeFocus && restoredEp) {
+    focusElement(restoredEp);
+    restoredEp.scrollIntoView({ block: 'nearest' });
+  } else {
+    focusActiveSeasonTab();
+  }
+}
+
+interface FavRowItem extends ChannelItem {
+  isSeries: boolean;
+  isMovie: boolean;
+  seriesId: string;
 }
 
 export function renderFavouritesScreen(host: BrowseHost): void {
   var favs = host.storage.getFavourites();
   var desc = !!host.storage.getSettings().sort_descending;
-  var items: ChannelItem[] = favs.map((f) => {
+  var items: FavRowItem[] = favs.map((f) => {
     var meta = host.storage.getFavouriteMeta(f.name);
     var liveMatch = host.liveCatalog
       ? host.liveCatalog.channels.find((c) => c.url === f.url || c.name === f.name)
       : undefined;
+    var trimmedUrl = (f.url || '').trim();
+    var isSeriesFav =
+      (meta && meta.sourceLabel === 'TV Show') ||
+      !/^https?:\/\//i.test(trimmedUrl) ||
+      trimmedUrl.indexOf('m3u_series:') === 0;
+    var isMovieFav = !isSeriesFav && ((meta && meta.sourceLabel === 'Movie') || /\/movie\//i.test(trimmedUrl));
+    var seriesId = isSeriesFav ? (meta && meta.streamId) || trimmedUrl : '';
     return {
       name: f.name,
       category: 'My List',
@@ -2177,10 +2538,17 @@ export function renderFavouritesScreen(host: BrowseHost): void {
       streamId: (meta && meta.streamId) || (liveMatch && liveMatch.streamId) || '',
       hasCatchup: !!(liveMatch && liveMatch.hasCatchup),
       epgChannelId: '',
-      sourceLabel: (meta && meta.sourceLabel) || (liveMatch && liveMatch.sourceLabel) || 'Saved favourite',
+      sourceLabel: isSeriesFav
+        ? 'TV Show • Seasons & Episodes'
+        : isMovieFav
+        ? 'Movie'
+        : (meta && meta.sourceLabel) || (liveMatch && liveMatch.sourceLabel) || 'Saved favourite',
       xtreamServer: liveMatch && liveMatch.xtreamServer,
       xtreamUser: liveMatch && liveMatch.xtreamUser,
-      xtreamPass: liveMatch && liveMatch.xtreamPass
+      xtreamPass: liveMatch && liveMatch.xtreamPass,
+      isSeries: isSeriesFav,
+      isMovie: isMovieFav,
+      seriesId: seriesId
     };
   });
 
@@ -2200,7 +2568,7 @@ export function renderFavouritesScreen(host: BrowseHost): void {
     '<div class="page-subtitle">' +
     (items.length === 0
       ? 'Nothing saved yet. Hold OK or press → Options on any channel to save it.'
-      : items.length + ' saved channels') +
+      : items.length + ' saved titles') +
     '</div></div><div class="guide-btn-row"><button type="button" class="tv-btn" id="fav-sort">' +
     (desc ? '↕ Z–A' : '↕ A–Z') +
     '</button></div>';
@@ -2230,12 +2598,58 @@ export function renderFavouritesScreen(host: BrowseHost): void {
     return;
   }
 
-  var vList = new VirtualList<ChannelItem>({
+  var openFavItem = (ch: FavRowItem, idx: number) => {
+    if (ch.isSeries) {
+      openSeriesDetailScreen(host, ch.name, ch.seriesId || ch.url);
+      return;
+    }
+    if (ch.isMovie) {
+      playVodWithResumeCheck(host, ch.name, ch.url, ch.sourceLabel, 'FAVOURITES');
+      return;
+    }
+    var liveOnly = items.filter((x) => !x.isSeries && !x.isMovie);
+    var liveIdx = 0;
+    for (var li = 0; li < liveOnly.length; li++) {
+      if (liveOnly[li].url === ch.url && liveOnly[li].name === ch.name) {
+        liveIdx = li;
+        break;
+      }
+    }
+    host.playSession({
+      title: ch.name,
+      url: ch.url,
+      subtitle: ch.sourceLabel,
+      streamId: ch.streamId,
+      channelList: liveOnly.map((c) => ({ name: c.name, url: c.url, streamId: c.streamId, subtitle: c.sourceLabel })),
+      channelIndex: liveIdx,
+      backSection: 'FAVOURITES'
+    });
+  };
+
+  var openFavOptions = (ch: FavRowItem, idx: number) => {
+    if (ch.isSeries) {
+      showMenu('★', ch.name, [
+        { label: '📺  Open Seasons & Episodes' },
+        { label: '☆  Remove from My List' }
+      ]).then((choice) => {
+        if (choice === 0) openSeriesDetailScreen(host, ch.name, ch.seriesId || ch.url);
+        else if (choice === 1) {
+          host.storage.setFavourite(ch.name, ch.url, { logoUrl: '', streamId: '', sourceLabel: '' }, false);
+          renderFavouritesScreen(host);
+          showToast('Removed from My List');
+        }
+      });
+      return;
+    }
+    openChannelOptionsDialog(host, ch, () => renderFavouritesScreen(host), items, idx);
+  };
+
+  var vList = new VirtualList<FavRowItem>({
     container: listEl,
     items: items,
     rowHeight: window.innerWidth >= 1400 ? 88 : 66,
     renderRow: (ch, _idx, el) => {
-      var epg = ch.streamId ? host.epgCache[ch.streamId] : null;
+      var epg = !ch.isSeries && !ch.isMovie && ch.streamId ? host.epgCache[ch.streamId] : null;
       el.className = 'ch-row';
       el.innerHTML = '';
 
@@ -2250,22 +2664,17 @@ export function renderFavouritesScreen(host: BrowseHost): void {
 
       var colNow = document.createElement('div');
       colNow.className = 'col-now';
-      colNow.textContent = epg ? epg.now : ch.sourceLabel;
+      colNow.textContent = ch.isSeries ? 'TV Show • Seasons & Episodes' : epg ? epg.now : ch.sourceLabel;
       el.appendChild(colNow);
+
+      var colHealth = document.createElement('div');
+      colHealth.className = 'col-health text-muted';
+      colHealth.textContent = ch.isSeries ? 'SEASONS ▸' : ch.isMovie ? '▶ MOVIE' : '';
+      el.appendChild(colHealth);
     },
-    onSelect: (ch, idx) => {
-      host.playSession({
-        title: ch.name,
-        url: ch.url,
-        subtitle: ch.sourceLabel,
-        streamId: ch.streamId,
-        channelList: items.map((c) => ({ name: c.name, url: c.url, streamId: c.streamId, subtitle: c.sourceLabel })),
-        channelIndex: idx,
-        backSection: 'FAVOURITES'
-      });
-    },
-    onLongPress: (ch, idx) => openChannelOptionsDialog(host, ch, () => renderFavouritesScreen(host), items, idx),
-    onRight: (ch, idx) => openChannelOptionsDialog(host, ch, () => renderFavouritesScreen(host), items, idx),
+    onSelect: (ch, idx) => openFavItem(ch, idx),
+    onLongPress: (ch, idx) => openFavOptions(ch, idx),
+    onRight: (ch, idx) => openFavOptions(ch, idx),
     onLeft: () => host.focusNavRail(),
     onTop: () => focusElement(document.getElementById('fav-sort'))
   });
