@@ -94,6 +94,7 @@ export interface AppSettings {
   last_opened_series_id?: string;
   last_opened_series_name?: string;
   last_opened_series_season?: string;
+  last_opened_series_back?: NavSection;
 }
 
 export interface ChannelItem {

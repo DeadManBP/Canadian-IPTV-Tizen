@@ -230,6 +230,17 @@ export function moveSpatialFocus(
   return false;
 }
 
+export function isConfirmKey(e: KeyboardEvent): boolean {
+  var code = e.keyCode || e.which;
+  return (
+    code === TV_KEYS.ENTER ||
+    code === 23 ||
+    code === 66 ||
+    e.key === 'Enter' ||
+    e.key === 'Accept'
+  );
+}
+
 export function attachLongPressOk(
   el: HTMLElement,
   onShortClick: () => void,
@@ -238,6 +249,17 @@ export function attachLongPressOk(
   var timer: number | null = null;
   var firedLong = false;
   var keyDownArmed = false;
+  var lastLongAt = 0;
+
+  var triggerLong = () => {
+    firedLong = true;
+    lastLongAt = Date.now();
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+    onLongPress();
+  };
 
   el.addEventListener('blur', () => {
     keyDownArmed = false;
@@ -249,35 +271,29 @@ export function attachLongPressOk(
   });
 
   el.addEventListener('keydown', (e: KeyboardEvent) => {
-    var code = e.keyCode || e.which;
-    if (code !== TV_KEYS.ENTER) return;
+    if (!isConfirmKey(e)) return;
+    e.preventDefault();
     if (e.repeat) {
-      e.preventDefault();
       if (keyDownArmed && !firedLong) {
-        firedLong = true;
-        if (timer !== null) {
-          window.clearTimeout(timer);
-          timer = null;
-        }
-        onLongPress();
+        triggerLong();
       }
       return;
     }
-    e.preventDefault();
+    if (keyDownArmed) {
+      return;
+    }
     keyDownArmed = true;
     firedLong = false;
     if (timer !== null) window.clearTimeout(timer);
     timer = window.setTimeout(() => {
       timer = null;
-      if (!keyDownArmed) return;
-      firedLong = true;
-      onLongPress();
+      if (!keyDownArmed || firedLong) return;
+      triggerLong();
     }, 450);
   });
 
   el.addEventListener('keyup', (e: KeyboardEvent) => {
-    var code = e.keyCode || e.which;
-    if (code !== TV_KEYS.ENTER) return;
+    if (!isConfirmKey(e)) return;
     e.preventDefault();
     if (timer !== null) {
       window.clearTimeout(timer);
@@ -293,6 +309,7 @@ export function attachLongPressOk(
   });
 
   el.addEventListener('click', (e: MouseEvent) => {
+    if (Date.now() - lastLongAt < 350) return;
     // handle mouse / Android virtual touch events if detail !== 0 or pointer triggered
     if (e.detail > 0 || (e as unknown as { pointerType?: string }).pointerType) {
       onShortClick();

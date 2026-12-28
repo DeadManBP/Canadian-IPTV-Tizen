@@ -32,6 +32,7 @@ import {
   TV_KEYS
 } from './remote';
 import {
+  clearSavedSearchState,
   openSeriesDetailScreen,
   renderFavouritesScreen,
   renderFreeTvScreen,
@@ -297,18 +298,23 @@ export class AppController {
     if (section === 'SERIES_DETAIL') {
       var st = this.storage.getSettings();
       if (st.last_opened_series_id && st.last_opened_series_name) {
-        this.activeSection = 'SERIES';
-        this.storage.updateSettings({ last_section: 'SERIES' });
+        var seriesBack = st.last_opened_series_back || 'SERIES';
+        this.activeSection = seriesBack;
+        this.storage.updateSettings({ last_section: seriesBack });
         this.renderNavRail();
         openSeriesDetailScreen(
           this.buildBrowseHost(),
           st.last_opened_series_name,
           st.last_opened_series_id,
-          true
+          true,
+          seriesBack
         );
         return;
       }
       section = 'SERIES';
+    }
+    if (section !== 'SEARCH') {
+      clearSavedSearchState();
     }
     this.activeSection = section;
     this.storage.updateSettings({ last_section: section });
@@ -455,6 +461,12 @@ export class AppController {
           if (isTextEditingElement(activeEl) && code !== TV_KEYS.BACK) return;
           e.preventDefault();
           e.stopPropagation();
+          var seriesBackHost = this.contentEl.querySelector('[data-series-back]') as HTMLElement | null;
+          if (seriesBackHost) {
+            var backTarget = (seriesBackHost.getAttribute('data-series-back') as NavSection) || 'SERIES';
+            this.navigate(backTarget);
+            return;
+          }
           if (this.contentEl.contains(activeEl) && !this.navRailHidden) {
             this.focusNavRail();
             return;
@@ -514,7 +526,7 @@ export class AppController {
         if (isMultilineTextElement(active)) return;
 
         var code = e.keyCode || e.which;
-        if (isTextEditingElement(active)) {
+        if (isTextEditingElement(active) && active.getAttribute('data-tv-search-input') !== '1') {
           // Single-line input: let Left/Right move cursor unless at text boundary; Up/Down exits input
           var textInp = active as HTMLInputElement;
           if (code === TV_KEYS.RIGHT) {
