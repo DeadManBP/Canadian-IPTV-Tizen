@@ -67,6 +67,7 @@ export class AppController {
   private pendingUpdate: ReleaseUpdateInfo | null = null;
   private lastPlayingUrl = '';
   private lastPlayingName = '';
+  private lastSessionBackSection: NavSection | undefined;
   private sleepEndAtMs = 0;
   private sleepLabel = '';
   private sleepTimerHandle: number | null = null;
@@ -96,7 +97,7 @@ export class AppController {
         this.exitPlayerToSection(sec || 'GUIDE');
       },
       onExitPlayer: () => {
-        this.exitPlayerToSection();
+        this.exitPlayerToSection(this.lastSessionBackSection);
       }
     });
   }
@@ -155,16 +156,25 @@ export class AppController {
 
   private renderNavRail(): void {
     this.railEl.className = 'nav-rail' + (this.navRailHidden ? ' hidden' : '');
+    if (this.railEl.children.length > 0) {
+      var existingBtns = this.railEl.querySelectorAll('[data-nav-id]');
+      for (var i = 0; i < existingBtns.length; i++) {
+        var b = existingBtns[i] as HTMLElement;
+        b.className = 'nav-item' + (b.dataset.navId === this.activeSection ? ' active' : '');
+      }
+      return;
+    }
+
     var html =
       '<div class="brand-box">' +
-      '<img class="brand-mark" src="icon.png" alt="Logo" />' +
+      '<img class="brand-mark" src="icon.png" alt="" />' +
       '<div class="brand-title-col">' +
       '<div class="brand-wordmark"><span class="white">CANADIAN</span><span class="red">IPTV</span></div>' +
       '<div class="brand-sub">SAMSUNG TIZEN TV</div>' +
       '</div></div><div class="nav-list">';
 
-    for (var i = 0; i < NAV_ITEMS.length; i++) {
-      var item = NAV_ITEMS[i];
+    for (var j = 0; j < NAV_ITEMS.length; j++) {
+      var item = NAV_ITEMS[j];
       if (item.id === 'PROVIDER') html += '<div class="nav-divider"></div>';
       var active = item.id === this.activeSection ? ' active' : '';
       html +=
@@ -183,7 +193,7 @@ export class AppController {
     this.railEl.innerHTML = html;
 
     var btns = this.railEl.querySelectorAll('[data-nav-id]');
-    for (var b = 0; b < btns.length; b++) {
+    for (var k = 0; k < btns.length; k++) {
       ((btn: HTMLElement, idx: number) => {
         var id = btn.dataset.navId as NavSection | '__EXIT__';
         btn.addEventListener('click', () => {
@@ -211,7 +221,7 @@ export class AppController {
             focusElement(contentFocus);
           }
         });
-      })(btns[b] as HTMLElement, b);
+      })(btns[k] as HTMLElement, k);
     }
   }
 
@@ -235,11 +245,13 @@ export class AppController {
   private openStartupTarget(): void {
     var s = this.storage.getSettings();
     if (s.startup_mode === 'RESUME_CHANNEL' && s.last_channel_url && s.last_channel_title) {
-      this.navigate('HOME');
+      var backTarget: NavSection =
+        this.storage.getEnabledPlaylists().length > 0 ? 'GUIDE' : 'FREE TV';
+      this.navigate(backTarget);
       this.playSession({
         title: s.last_channel_title,
         url: s.last_channel_url,
-        backSection: 'HOME'
+        backSection: backTarget
       });
       return;
     }
@@ -308,6 +320,7 @@ export class AppController {
   public playSession(session: PlayerSession): void {
     this.lastPlayingUrl = session.url;
     this.lastPlayingName = session.title;
+    this.lastSessionBackSection = session.backSection;
     if (!session.isVod) {
       this.storage.updateSettings({
         last_channel_title: session.title,
@@ -385,60 +398,82 @@ export class AppController {
   }
 
   private wireGlobalKeyHandler(): void {
-    window.addEventListener('keydown', (e: KeyboardEvent) => {
-      this.lastInteractionAt = Date.now();
-      if (hasActiveModal()) return;
+    window.addEventListener(
+      'keydown',
+      (e: KeyboardEvent) => {
+        this.lastInteractionAt = Date.now();
+        if (hasActiveModal()) return;
 
-      var code = e.keyCode || e.which;
-      if (code === TV_KEYS.EXIT) {
-        e.preventDefault();
-        this.exitTizenApp();
-        return;
-      }
-
-      if (this.playerOverlay.isActive()) {
-        this.playerOverlay.handleKey(e);
-        return;
-      }
-
-      if (isBackKey(e)) {
-        e.preventDefault();
-        var activeEl = document.activeElement as HTMLElement | null;
-        if (isTextEditingElement(activeEl) && code !== TV_KEYS.BACK) return;
-        if (this.contentEl.contains(activeEl) && !this.navRailHidden) {
-          this.focusNavRail();
+        var code = e.keyCode || e.which;
+        if (code === TV_KEYS.EXIT) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.exitTizenApp();
           return;
         }
-        if (this.activeSection !== 'HOME') {
+
+        if (this.playerOverlay.isActive()) {
+          if (this.playerOverlay.handleKey(e)) {
+            e.stopPropagation();
+          }
+          return;
+        }
+
+        if (isBackKey(e)) {
+          var activeEl = document.activeElement as HTMLElement | null;
+          if (isTextEditingElement(activeEl) && code !== TV_KEYS.BACK) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (this.contentEl.contains(activeEl) && !this.navRailHidden) {
+            this.focusNavRail();
+            return;
+          }
+          if (this.activeSection !== 'HOME') {
+            this.navigate('HOME');
+            return;
+          }
+          showConfirm('⏻', 'Exit Canadian IPTV?', 'Return to Samsung Smart Hub?', 'Exit App').then((ok) => {
+            if (ok) this.exitTizenApp();
+          });
+          return;
+        }
+
+        if (code === TV_KEYS.SEARCH) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.navigate('SEARCH');
+          return;
+        }
+        if (code === TV_KEYS.GUIDE || code === TV_KEYS.CH_LIST) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.navigate('GUIDE');
+          return;
+        }
+
+        if (!e.defaultPrevented && !isTextEditingElement(document.activeElement)) {
+          if (code === TV_KEYS.LEFT) {
+            if (moveSpatialFocus(this.shellEl, 'left')) e.preventDefault();
+          } else if (code === TV_KEYS.RIGHT) {
+            if (moveSpatialFocus(this.shellEl, 'right')) e.preventDefault();
+          } else if (code === TV_KEYS.UP) {
+            if (moveSpatialFocus(this.shellEl, 'up')) e.preventDefault();
+          } else if (code === TV_KEYS.DOWN) {
+            if (moveSpatialFocus(this.shellEl, 'down')) e.preventDefault();
+          }
+        }
+      },
+      true
+    );
+
+    window.addEventListener('tizenhwkey', (e: Event) => {
+      var hw = e as unknown as { keyName?: string };
+      if (hw && hw.keyName === 'back') {
+        if (hasActiveModal()) return;
+        if (this.playerOverlay.isActive()) {
+          this.exitPlayerToSection();
+        } else if (this.activeSection !== 'HOME') {
           this.navigate('HOME');
-          return;
-        }
-        showConfirm('⏻', 'Exit Canadian IPTV?', 'Return to Samsung Smart Hub?', 'Exit App').then((ok) => {
-          if (ok) this.exitTizenApp();
-        });
-        return;
-      }
-
-      if (code === TV_KEYS.SEARCH) {
-        e.preventDefault();
-        this.navigate('SEARCH');
-        return;
-      }
-      if (code === TV_KEYS.GUIDE) {
-        e.preventDefault();
-        this.navigate('GUIDE');
-        return;
-      }
-
-      if (!e.defaultPrevented && !isTextEditingElement(document.activeElement)) {
-        if (code === TV_KEYS.LEFT) {
-          if (moveSpatialFocus(this.shellEl, 'left')) e.preventDefault();
-        } else if (code === TV_KEYS.RIGHT) {
-          if (moveSpatialFocus(this.shellEl, 'right')) e.preventDefault();
-        } else if (code === TV_KEYS.UP) {
-          if (moveSpatialFocus(this.shellEl, 'up')) e.preventDefault();
-        } else if (code === TV_KEYS.DOWN) {
-          if (moveSpatialFocus(this.shellEl, 'down')) e.preventDefault();
         }
       }
     });

@@ -160,7 +160,7 @@ export function renderHomeScreen(host: BrowseHost): void {
         host.playSession({
           title: settings.last_channel_title || 'Last Channel',
           url: settings.last_channel_url || '',
-          backSection: 'HOME'
+          backSection: enabledCount > 0 ? 'GUIDE' : 'FREE TV'
         });
       }
     });
@@ -954,7 +954,7 @@ export async function renderTvGuideScreen(host: BrowseHost, forceRefresh?: boole
       vList = new VirtualList<ChannelItem>({
         container: tblViewport,
         items: filteredChannels,
-        rowHeight: 66,
+        rowHeight: window.innerWidth >= 1400 ? 88 : 66,
         initialIndex: startIdx,
         renderRow: (ch, _idx, el) => {
           var isPlaying =
@@ -1228,7 +1228,7 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
       fbHealth.textContent = '✕ OFFLINE — Hold OK or → to re-check';
       fbHealth.className = 'guide-banner-now text-red';
     } else {
-      fbHealth.textContent = 'Press OK to play • Hold OK or → for My List';
+      fbHealth.textContent = 'OK: Play • Hold OK / →: Options';
       fbHealth.className = 'guide-banner-now text-muted';
     }
   };
@@ -1385,7 +1385,7 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
       vList = new VirtualList<ChannelItem>({
         container: listEl,
         items: filtered,
-        rowHeight: 66,
+        rowHeight: window.innerWidth >= 1400 ? 88 : 66,
         initialIndex: 0,
         renderRow: (ch, _idx, el) => {
           var h = host.streamHealth[ch.url];
@@ -1688,7 +1688,7 @@ export async function renderVodCatalogScreen(
       vList = new VirtualList({
         container: listWrap,
         items: displayList,
-        rowHeight: 90,
+        rowHeight: window.innerWidth >= 1400 ? 124 : 90,
         renderRow: (entry, _idx, el) => {
           var prog = host.storage.getVodProgress(entry.item.url);
           var badgeText = series ? 'EPISODES' : '▶ PLAY';
@@ -2032,7 +2032,7 @@ export function renderFavouritesScreen(host: BrowseHost): void {
   var vList = new VirtualList<ChannelItem>({
     container: listEl,
     items: items,
-    rowHeight: 66,
+    rowHeight: window.innerWidth >= 1400 ? 88 : 66,
     renderRow: (ch, _idx, el) => {
       var epg = ch.streamId ? host.epgCache[ch.streamId] : null;
       el.className = 'ch-row';

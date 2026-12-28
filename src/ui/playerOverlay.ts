@@ -97,6 +97,7 @@ export class PlayerOverlay {
 
     this.renderOverlay();
     this.deps.avplay.open(session.url, session.resumePosMs || 0, useCompat);
+    focusElement(this.overlayEl.querySelector('[data-hud="menu"]') as HTMLElement);
     this.resetAutoHide();
   }
 
@@ -186,14 +187,14 @@ export class PlayerOverlay {
     if (!this.session) return;
     this.errorEl.style.display = 'block';
     this.errorEl.innerHTML =
-      '<div style="font-size:20px;font-weight:800;color:#dc303a;margin-bottom:8px;">Playback Issue</div>' +
-      '<div style="font-size:15px;color:#f5f7fa;margin-bottom:14px;">' +
+      '<div style="font-size:28px;font-weight:800;color:#dc303a;margin-bottom:10px;">Playback Issue</div>' +
+      '<div style="font-size:20px;color:#f5f7fa;margin-bottom:18px;">' +
       escapeHtml(message) +
       '</div>' +
       '<div class="inline-btn-group">' +
       '<button type="button" class="tv-btn primary" data-err-act="retry">↻ Retry Stream</button>' +
       '<button type="button" class="tv-btn" data-err-act="alt">🛡 Compatibility / Switch Format</button>' +
-      '<button type="button" class="tv-btn" data-err-act="back">← Back</button>' +
+      '<button type="button" class="tv-btn" data-err-act="back">← Back to Listing</button>' +
       '</div>';
 
     var retryBtn = this.errorEl.querySelector('[data-err-act="retry"]') as HTMLElement;
@@ -261,7 +262,7 @@ export class PlayerOverlay {
     this.renderOverlay();
     if (focusFirstControl) {
       var target =
-        (this.overlayEl.querySelector('[data-hud="playpause"]') as HTMLElement) ||
+        (this.overlayEl.querySelector('[data-hud="menu"]') as HTMLElement) ||
         (this.overlayEl.querySelector('.hud-pill') as HTMLElement);
       focusElement(target);
     }
@@ -287,7 +288,7 @@ export class PlayerOverlay {
       if (this.session && this.errorEl.style.display === 'none') {
         this.hideOverlay();
       }
-    }, 6500);
+    }, 4500);
   }
 
   public handleKey(e: KeyboardEvent): boolean {
@@ -308,11 +309,7 @@ export class PlayerOverlay {
 
     if (isBackKey(e)) {
       e.preventDefault();
-      if (this.overlayVisible) {
-        this.hideOverlay();
-      } else {
-        this.deps.onExitPlayer();
-      }
+      this.deps.onExitPlayer();
       return true;
     }
 
@@ -342,7 +339,7 @@ export class PlayerOverlay {
       if (this.statsVisible) this.statsEl.textContent = this.deps.avplay.getStatsSummary();
       return true;
     }
-    if (code === TV_KEYS.GUIDE) {
+    if (code === TV_KEYS.GUIDE || code === TV_KEYS.CH_LIST) {
       e.preventDefault();
       this.deps.onOpenGuide(this.session.backSection || 'GUIDE');
       return true;
@@ -500,8 +497,8 @@ export class PlayerOverlay {
       escapeHtml(sess.subtitle || (seekable ? 'On Demand' : 'Live Broadcast')) +
       '</div>' +
       '</div>' +
-      '<div class="text-muted" style="font-size:13px;">' +
-      'Hold BACK to hide overlay • Back again to exit' +
+      '<div class="text-muted" style="font-size:18px;">' +
+      'Press BACK to return to full listing • OK for controls' +
       '</div>' +
       '</div>';
 
@@ -522,8 +519,9 @@ export class PlayerOverlay {
     }
 
     html += '<div class="player-hud-row">';
-    html += '<button type="button" class="hud-pill" data-hud="menu">← Menu</button>';
+    html += '<button type="button" class="hud-pill" data-hud="menu">← Listing</button>';
     html += '<button type="button" class="hud-pill" data-hud="guide">TV Guide</button>';
+    html += '<button type="button" class="hud-pill" data-hud="hide">✕ Hide Bar</button>';
     html +=
       '<button type="button" class="hud-pill" data-hud="versions">⇄ Versions (' +
       versions.length +
@@ -552,9 +550,9 @@ export class PlayerOverlay {
 
     // Row 2: Recents
     html += '<div class="player-hud-row">';
-    html += '<span class="text-muted" style="font-size:13px;font-weight:700;margin-right:10px;">RECENT:</span>';
+    html += '<span class="text-muted" style="font-size:18px;font-weight:700;margin-right:12px;">RECENT:</span>';
     if (recents.length === 0) {
-      html += '<span class="text-muted" style="font-size:13px;">No recent channels yet</span>';
+      html += '<span class="text-muted" style="font-size:18px;">No recent channels yet</span>';
     } else {
       for (var i = 0; i < recents.length; i++) {
         html +=
@@ -577,6 +575,7 @@ export class PlayerOverlay {
 
     bind('[data-hud="menu"]', () => this.deps.onExitPlayer());
     bind('[data-hud="guide"]', () => this.deps.onOpenGuide('GUIDE'));
+    bind('[data-hud="hide"]', () => this.hideOverlay());
     bind('[data-hud="versions"]', () => {
       if (versions.length === 0) {
         showToast('No alternate stream versions found');
