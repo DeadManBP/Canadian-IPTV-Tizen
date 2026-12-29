@@ -30,6 +30,7 @@ export class PlayerOverlay {
   private autoHideTimer: number | null = null;
   private clockTimer: number | null = null;
   private progressSaveAt = 0;
+  private completedSessionUrl = '';
 
   constructor(deps: PlayerHostDeps) {
     this.deps = deps;
@@ -70,6 +71,8 @@ export class PlayerOverlay {
 
   public start(session: PlayerSession): void {
     this.session = session;
+    this.completedSessionUrl = '';
+    this.progressSaveAt = 0;
     this.root.style.display = 'block';
     this.errorEl.style.display = 'none';
     this.statsEl.style.display = 'none';
@@ -106,6 +109,7 @@ export class PlayerOverlay {
     this.saveCurrentProgress();
     this.deps.avplay.close();
     this.session = null;
+    this.completedSessionUrl = '';
     this.overlayVisible = false;
     this.root.style.display = 'none';
     this.clearAutoHide();
@@ -163,23 +167,81 @@ export class PlayerOverlay {
 
   public onCompleted(): void {
     if (!this.session) return;
-    var curDur = this.deps.avplay.getDurationMs();
-    if (this.session.isVod && curDur > 0) {
-      this.deps.storage.saveVodProgress(this.session.url, curDur, curDur);
+    var finishedSess = this.session;
+    this.completedSessionUrl = finishedSess.url;
+    if (finishedSess.isVod) {
+      var curDur = this.deps.avplay.getDurationMs();
+      var curPos = this.deps.avplay.getPositionMs();
+      var knownDur = Math.max(curDur, curPos, finishedSess.expectedDurMs || 0, 60000);
+      this.deps.storage.markVodWatched(finishedSess.url, true, knownDur);
     }
-    if (this.session.seriesNextEpisode) {
-      var meta = this.session.seriesNextEpisode;
+    this.advanceSeriesEpisode(finishedSess);
+  }
+
+  private skipToNextEpisode(): void {
+    if (!this.session) return;
+    var sess = this.session;
+    if (sess.isVod) {
+      var curDur = Math.max(this.deps.avplay.getDurationMs(), sess.expectedDurMs || 0);
+      var curPos = this.deps.avplay.getPositionMs();
+      if (curDur > 0 && curPos >= curDur * 0.85) {
+        this.completedSessionUrl = sess.url;
+        this.deps.storage.markVodWatched(sess.url, true, curDur);
+      } else {
+        this.saveCurrentProgress();
+      }
+    }
+    this.advanceSeriesEpisode(sess);
+  }
+
+  private advanceSeriesEpisode(finishedSess: PlayerSession): void {
+    if (finishedSess.seriesNextEpisode) {
+      var meta = finishedSess.seriesNextEpisode;
+      var queue = meta.queue;
+      var nextQueueIdx = typeof meta.queueIndex === 'number' ? meta.queueIndex + 1 : 0;
+      var following =
+        queue && queue[nextQueueIdx]
+          ? {
+              seriesId: meta.seriesId,
+              seriesName: meta.seriesName,
+              seasonKey: queue[nextQueueIdx].seasonKey,
+              episode: queue[nextQueueIdx].episode,
+              queue: queue,
+              queueIndex: nextQueueIdx
+            }
+          : undefined;
+
+      this.deps.storage.updateSettings({
+        last_opened_series_id: meta.seriesId,
+        last_opened_series_name: meta.seriesName,
+        last_opened_series_season: meta.seasonKey
+      });
+
+      showToast(
+        'Up Next: S' + meta.seasonKey + 'E' + meta.episode.episodeNum + ' ' + meta.episode.title
+      );
+
       this.deps.onPlayChannel({
-        title: meta.seriesName + ' • E' + meta.episode.episodeNum + ' ' + meta.episode.title,
+        title:
+          meta.seriesName +
+          ' • S' +
+          meta.seasonKey +
+          'E' +
+          meta.episode.episodeNum +
+          ' ' +
+          meta.episode.title,
         url: meta.episode.url,
         subtitle: 'Season ' + meta.seasonKey + ' Episode ' + meta.episode.episodeNum,
         isVod: true,
         resumePosMs: 0,
-        backSection: 'SERIES_DETAIL'
+        expectedDurMs: (meta.episode.durationSec || 0) * 1000,
+        backSection: 'SERIES_DETAIL',
+        seriesNextEpisode: following
       });
       return;
     }
-    showToast('Playback completed');
+    document.body.classList.add('player-active');
+    showToast(finishedSess.isVod ? 'Marked Watched ✓' : 'Playback completed');
     this.showOverlay(true);
   }
 
@@ -223,8 +285,11 @@ export class PlayerOverlay {
 
   private saveCurrentProgress(): void {
     if (!this.session || !this.session.isVod) return;
+    if (this.completedSessionUrl === this.session.url || this.deps.avplay.hasCompletedPlayback()) {
+      return;
+    }
     var pos = this.deps.avplay.getPositionMs();
-    var dur = this.deps.avplay.getDurationMs();
+    var dur = Math.max(this.deps.avplay.getDurationMs(), this.session.expectedDurMs || 0);
     if (pos >= 5000) {
       this.deps.storage.saveVodProgress(this.session.url, pos, dur);
     }
@@ -634,7 +699,7 @@ export class PlayerOverlay {
       });
     });
     bind('[data-hud="nextep"]', () => {
-      this.onCompleted();
+      this.skipToNextEpisode();
     });
     bind('[data-hud="audio"]', () => {
       this.clearAutoHide();

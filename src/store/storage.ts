@@ -277,6 +277,32 @@ export class AppStorage {
     writeJsonLocal('vod_progress', this.vodProgress);
   }
 
+  public markVodWatched(url: string, watched: boolean, knownDurMs?: number): void {
+    if (!url) return;
+    var existing = this.vodProgress[url];
+    if (watched) {
+      var dur = Math.max(
+        Math.floor(knownDurMs || 0),
+        existing ? existing.dur : 0,
+        60000
+      );
+      this.vodProgress[url] = {
+        pos: dur,
+        dur: dur,
+        ts: Date.now(),
+        watched: true
+      };
+    } else {
+      this.vodProgress[url] = {
+        pos: 0,
+        dur: existing ? existing.dur : 0,
+        ts: Date.now(),
+        watched: false
+      };
+    }
+    writeJsonLocal('vod_progress', this.vodProgress);
+  }
+
   public getHiddenGroups(): string[] {
     return this.hiddenGroups.slice();
   }

@@ -33,6 +33,8 @@ export class AvPlayController {
   private reconnectAttempts = 0;
   private readonly maxReconnectAttempts = 5;
   private reconnectTimer: number | null = null;
+  private completionTimer: number | null = null;
+  private completedHandled = false;
   private fallbackVideo: HTMLVideoElement | null = null;
   private lastSubtitleText = '';
 
@@ -42,6 +44,10 @@ export class AvPlayController {
 
   public hasNativeAvPlay(): boolean {
     return !!(window.webapis && window.webapis.avplay);
+  }
+
+  public hasCompletedPlayback(): boolean {
+    return this.completedHandled;
   }
 
   private formatErrorDetail(err: unknown): string {
@@ -61,6 +67,56 @@ export class AvPlayController {
     return String(err);
   }
 
+  private stopAndCloseNative(): void {
+    if (!this.hasNativeAvPlay()) return;
+    var av = window.webapis!.avplay!;
+    try {
+      var st = av.getState();
+      if (st && st !== 'NONE' && st !== 'IDLE') av.stop();
+    } catch (_stopErr) {
+      // ignore stop state transition error
+    }
+    try {
+      av.close();
+    } catch (_closeErr) {
+      // ignore already closed
+    }
+  }
+
+  private isNearEndOfStream(): boolean {
+    if (this.currentDurMs < 15000 || this.currentPosMs <= 0) return false;
+    var remaining = this.currentDurMs - this.currentPosMs;
+    return remaining <= 10000 || this.currentPosMs >= this.currentDurMs * 0.97;
+  }
+
+  private schedulePlaybackCompleted(): void {
+    if (this.completedHandled) return;
+    this.completedHandled = true;
+    this.isPlaying = false;
+    this.stopStallWatchdog();
+    this.events.onBuffering(false, 100);
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    var snapPos = this.currentPosMs;
+    var snapDur = this.currentDurMs;
+    var finishedUrl = this.currentUrl;
+    if (this.completionTimer !== null) {
+      window.clearTimeout(this.completionTimer);
+    }
+    // Defer closing & emitting onCompleted cleanly out of native AVPlay listener stack
+    this.completionTimer = window.setTimeout(() => {
+      this.completionTimer = null;
+      if (this.currentUrl && finishedUrl && this.currentUrl !== finishedUrl) return;
+      this.close();
+      this.currentPosMs = snapPos;
+      this.currentDurMs = snapDur;
+      this.events.onStateChange('COMPLETED');
+      this.events.onCompleted();
+    }, 100);
+  }
+
   public open(url: string, resumePosMs: number, compatMode: boolean): void {
     this.close();
     var cleanUrl = (url || '').trim();
@@ -70,6 +126,7 @@ export class AvPlayController {
     this.currentSpeed = 1.0;
     this.compatMode = compatMode;
     this.reconnectAttempts = 0;
+    this.completedHandled = false;
     this.lastSubtitleText = '';
     this.lastProgressMs = 0;
     this.lastProgressAt = Date.now();
@@ -90,13 +147,7 @@ export class AvPlayController {
   private startNativeAvPlay(url: string, resumePosMs: number, compat: boolean): void {
     var av = window.webapis!.avplay!;
     try {
-      try {
-        var st = av.getState();
-        if (st && st !== 'NONE' && st !== 'IDLE') av.stop();
-        av.close();
-      } catch (_ignored) {
-        // already idle
-      }
+      this.stopAndCloseNative();
 
       av.open(url);
       av.setDisplayRect(0, 0, 1920, 1080);
@@ -130,9 +181,11 @@ export class AvPlayController {
 
       av.setListener({
         onbufferingstart: () => {
+          if (this.completedHandled) return;
           this.events.onBuffering(true, 0);
         },
         onbufferingprogress: (pct: number) => {
+          if (this.completedHandled) return;
           this.events.onBuffering(true, pct);
         },
         onbufferingcomplete: () => {
@@ -141,6 +194,7 @@ export class AvPlayController {
           this.events.onBuffering(false, 100);
         },
         oncurrentplaytime: (ms: number) => {
+          if (this.completedHandled) return;
           this.currentPosMs = ms;
           if (ms !== this.lastProgressMs) {
             this.lastProgressMs = ms;
@@ -157,10 +211,7 @@ export class AvPlayController {
           this.events.onTimeUpdate(this.currentPosMs, this.currentDurMs);
         },
         onstreamcompleted: () => {
-          this.stopStallWatchdog();
-          this.isPlaying = false;
-          this.events.onStateChange('COMPLETED');
-          this.events.onCompleted();
+          this.schedulePlaybackCompleted();
         },
         onsubtitlechange: (_dur: number, text: string) => {
           this.lastSubtitleText = (text || '').replace(/<[^>]+>/g, '').trim();
@@ -246,9 +297,7 @@ export class AvPlayController {
       this.events.onTimeUpdate(this.currentPosMs, this.currentDurMs);
     });
     vid.addEventListener('ended', () => {
-      this.isPlaying = false;
-      this.events.onStateChange('COMPLETED');
-      this.events.onCompleted();
+      this.schedulePlaybackCompleted();
     });
     vid.addEventListener('error', () => {
       this.events.onBuffering(false, 0);
@@ -271,6 +320,11 @@ export class AvPlayController {
   }
 
   private handlePlaybackFailure(msg: string): void {
+    if (this.completedHandled) return;
+    if (this.isNearEndOfStream()) {
+      this.schedulePlaybackCompleted();
+      return;
+    }
     this.isPlaying = false;
     this.events.onBuffering(false, 0);
     this.stopStallWatchdog();
@@ -294,12 +348,22 @@ export class AvPlayController {
   private startStallWatchdog(): void {
     this.stopStallWatchdog();
     this.stallTimer = window.setInterval(() => {
-      if (!this.isPlaying || !this.hasNativeAvPlay()) return;
-      if (Date.now() - this.lastProgressAt > 28000) {
-        this.lastProgressAt = Date.now();
+      if (!this.isPlaying || !this.hasNativeAvPlay() || this.completedHandled) return;
+      var now = Date.now();
+      var stalledMs = now - this.lastProgressAt;
+      if (this.currentDurMs >= 15000 && this.currentPosMs > 0) {
+        var remaining = this.currentDurMs - this.currentPosMs;
+        var veryNearEnd = remaining <= 5000 || this.currentPosMs >= this.currentDurMs * 0.985;
+        if (veryNearEnd && stalledMs >= 2200) {
+          this.schedulePlaybackCompleted();
+          return;
+        }
+      }
+      if (stalledMs > 28000) {
+        this.lastProgressAt = now;
         this.handlePlaybackFailure('Stream timed out (no progress for 28s)');
       }
-    }, 5000);
+    }, 1000);
   }
 
   private stopStallWatchdog(): void {
@@ -511,23 +575,20 @@ export class AvPlayController {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    if (this.completionTimer !== null) {
+      window.clearTimeout(this.completionTimer);
+      this.completionTimer = null;
+    }
     this.currentUrl = '';
     this.isPlaying = false;
     document.body.classList.remove('player-active');
 
-    if (this.hasNativeAvPlay()) {
-      try {
-        var av = window.webapis!.avplay!;
-        av.stop();
-        av.close();
-      } catch (_e) {
-        // ignore
-      }
-    }
+    this.stopAndCloseNative();
     if (this.fallbackVideo) {
       try {
         this.fallbackVideo.pause();
-        this.fallbackVideo.src = '';
+        this.fallbackVideo.removeAttribute('src');
+        this.fallbackVideo.load();
       } catch (_e) {
         // ignore
       }

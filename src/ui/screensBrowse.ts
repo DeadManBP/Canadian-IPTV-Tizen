@@ -31,6 +31,7 @@ import {
   ProviderLiveCatalog,
   ReleaseUpdateInfo,
   SeriesDetail,
+  SeriesQueueEntry,
   StreamVersionOption,
   VodCatalog,
   VodSortMode
@@ -2276,7 +2277,8 @@ function playVodWithResumeCheck(
   url: string,
   subtitle: string,
   backSection: PlayerBackTarget,
-  seriesMeta?: PlayerSession['seriesNextEpisode']
+  seriesMeta?: PlayerSession['seriesNextEpisode'],
+  expectedDurMs?: number
 ): void {
   var prog = host.storage.getVodProgress(url);
   if (host.storage.hasResumePoint(prog)) {
@@ -2294,6 +2296,7 @@ function playVodWithResumeCheck(
         subtitle: subtitle,
         isVod: true,
         resumePosMs: resume ? prog!.pos : 0,
+        expectedDurMs: expectedDurMs,
         backSection: backSection,
         seriesNextEpisode: seriesMeta
       });
@@ -2305,6 +2308,7 @@ function playVodWithResumeCheck(
       subtitle: subtitle,
       isVod: true,
       resumePosMs: 0,
+      expectedDurMs: expectedDurMs,
       backSection: backSection,
       seriesNextEpisode: seriesMeta
     });
@@ -2913,6 +2917,11 @@ export async function openSeriesDetailScreen(
   seasonsRow.className = 'controls-row';
   wrap.appendChild(seasonsRow);
 
+  var epSummaryLabel = document.createElement('div');
+  epSummaryLabel.className = 'page-section-tag';
+  epSummaryLabel.style.margin = '4px 0 8px 0';
+  wrap.appendChild(epSummaryLabel);
+
   var epHost = document.createElement('div');
   wrap.appendChild(epHost);
 
@@ -2948,10 +2957,22 @@ export async function openSeriesDetailScreen(
     var sBtns: HTMLElement[] = [];
     for (var s = 0; s < detail.seasons.length; s++) {
       ((seas: (typeof detail.seasons)[0], sIdx: number) => {
+        var watchedInSeas = 0;
+        for (var wi = 0; wi < seas.episodes.length; wi++) {
+          var wp = host.storage.getVodProgress(seas.episodes[wi].url);
+          if (wp && wp.watched) watchedInSeas++;
+        }
+        var tabCountLabel =
+          watchedInSeas === 0
+            ? '(' + seas.episodes.length + ')'
+            : watchedInSeas >= seas.episodes.length
+            ? '(' + seas.episodes.length + ' ✓)'
+            : '(' + watchedInSeas + '/' + seas.episodes.length + ' ✓)';
+
         var b = document.createElement('button');
         b.type = 'button';
         b.className = 'tv-btn' + (seas.seasonKey === activeSeason ? ' active' : '');
-        b.textContent = seas.label + ' (' + seas.episodes.length + ')';
+        b.textContent = seas.label + ' ' + tabCountLabel;
         b.addEventListener('click', () => {
           activeSeason = seas.seasonKey;
           host.storage.updateSettings({ last_opened_series_season: activeSeason });
@@ -2990,29 +3011,54 @@ export async function openSeriesDetailScreen(
 
   var renderEpisodes = (): HTMLElement | null => {
     epHost.innerHTML = '';
-    var seas = detail.seasons.find((x) => x.seasonKey === activeSeason);
+    var seasIdx = -1;
+    for (var siFind = 0; siFind < detail.seasons.length; siFind++) {
+      if (detail.seasons[siFind].seasonKey === activeSeason) {
+        seasIdx = siFind;
+        break;
+      }
+    }
+    var seas = seasIdx >= 0 ? detail.seasons[seasIdx] : null;
     if (!seas) return null;
+
+    var watchedInActive = 0;
+    for (var wc = 0; wc < seas.episodes.length; wc++) {
+      var cp = host.storage.getVodProgress(seas.episodes[wc].url);
+      if (cp && cp.watched) watchedInActive++;
+    }
+    epSummaryLabel.textContent =
+      seas.label.toUpperCase() +
+      ' • ' +
+      seas.episodes.length +
+      ' EPISODES' +
+      (watchedInActive > 0 ? ' • ' + watchedInActive + '/' + seas.episodes.length + ' WATCHED ✓' : '');
+
     var epRows: HTMLElement[] = [];
     var restoreTarget: HTMLElement | null = null;
 
     for (var i = 0; i < seas.episodes.length; i++) {
       ((ep: (typeof seas.episodes)[0], idx: number) => {
         var prog = host.storage.getVodProgress(ep.url);
+        var isWatched = !!(prog && prog.watched);
         var badgeText = '▶ PLAY';
-        if (prog && prog.watched) badgeText = '✓ WATCHED';
+        if (isWatched) badgeText = '✓ WATCHED';
         else if (host.storage.hasResumePoint(prog)) badgeText = '▶ ' + formatDurationMs(prog!.pos);
 
         var row = document.createElement('button');
         row.type = 'button';
         row.className = 'action-row';
         row.innerHTML =
-          '<div><div class="action-row-title">E' +
+          '<div><div class="action-row-title">' +
+          (isWatched ? '✓  ' : '') +
+          'E' +
           ep.episodeNum +
           '  •  ' +
           escapeHtml(ep.title) +
           '</div><div class="action-row-sub">' +
           escapeHtml(ep.plot || 'Season ' + seas!.seasonKey + ' Episode ' + ep.episodeNum) +
-          '</div></div><div class="action-row-badge">' +
+          '</div></div><div class="action-row-badge' +
+          (isWatched ? ' watched' : '') +
+          '">' +
           badgeText +
           '</div>';
 
@@ -3023,17 +3069,30 @@ export async function openSeriesDetailScreen(
             last_opened_series_season: seas!.seasonKey,
             last_opened_series_back: effectiveBack
           });
-          var nextEp = seas!.episodes[idx + 1];
-          var nextMeta = nextEp
+          var futureQueue: SeriesQueueEntry[] = [];
+          for (var qi = idx + 1; qi < seas!.episodes.length; qi++) {
+            futureQueue.push({ seasonKey: seas!.seasonKey, episode: seas!.episodes[qi] });
+          }
+          for (var sj = seasIdx + 1; sj < detail.seasons.length; sj++) {
+            var nextSeas = detail.seasons[sj];
+            for (var qk = 0; qk < nextSeas.episodes.length; qk++) {
+              futureQueue.push({ seasonKey: nextSeas.seasonKey, episode: nextSeas.episodes[qk] });
+            }
+          }
+          var nextItem = futureQueue[0];
+          var nextMeta = nextItem
             ? {
                 seriesId: detail.seriesId,
                 seriesName: detail.name,
-                seasonKey: seas!.seasonKey,
-                episode: nextEp
+                seasonKey: nextItem.seasonKey,
+                episode: nextItem.episode,
+                queue: futureQueue,
+                queueIndex: 0
               }
             : undefined;
           var epTitle = detail.name + ' • S' + seas!.seasonKey + 'E' + ep.episodeNum + ' ' + ep.title;
           var epSub = 'Season ' + seas!.seasonKey + ' Episode ' + ep.episodeNum;
+          var expDurMs = (ep.durationSec || 0) * 1000;
           if (ignoreResume) {
             host.playSession({
               title: epTitle,
@@ -3041,28 +3100,46 @@ export async function openSeriesDetailScreen(
               subtitle: epSub,
               isVod: true,
               resumePosMs: 0,
+              expectedDurMs: expDurMs,
               backSection: 'SERIES_DETAIL',
               seriesNextEpisode: nextMeta
             });
           } else {
-            playVodWithResumeCheck(host, epTitle, ep.url, epSub, 'SERIES_DETAIL', nextMeta);
+            playVodWithResumeCheck(host, epTitle, ep.url, epSub, 'SERIES_DETAIL', nextMeta, expDurMs);
           }
         };
 
         var openEpOptions = () => {
           var epProg = host.storage.getVodProgress(ep.url);
           var watched = !!(epProg && epProg.watched);
+          var allSeasonWatched = seas!.episodes.every((eItem) => {
+            var p = host.storage.getVodProgress(eItem.url);
+            return !!(p && p.watched);
+          });
           showMenu('📺', 'E' + ep.episodeNum + ' • ' + ep.title, [
             { label: '▶  Play Episode' },
             { label: '↻  Play from Beginning' },
-            { label: watched ? '○  Mark Unwatched' : '✓  Mark Watched' }
+            { label: watched ? '○  Mark Unwatched' : '✓  Mark Watched' },
+            { label: allSeasonWatched ? '○  Mark Season Unwatched' : '✓  Mark Season Watched' }
           ]).then((choice) => {
             if (choice === 0) launchEp(false);
             else if (choice === 1) launchEp(true);
             else if (choice === 2) {
-              host.storage.saveVodProgress(ep.url, watched ? 0 : 60000, watched ? 0 : 60000);
+              host.storage.markVodWatched(ep.url, !watched, (ep.durationSec || 0) * 1000);
+              renderSeasons(false);
               renderEpisodes();
-              focusElement(epRows[idx] || epHost.firstElementChild as HTMLElement);
+              focusElement(epRows[idx] || (epHost.firstElementChild as HTMLElement));
+              showToast(!watched ? 'Episode marked watched ✓' : 'Marked unwatched');
+            } else if (choice === 3) {
+              var targetWatched = !allSeasonWatched;
+              for (var mi = 0; mi < seas!.episodes.length; mi++) {
+                var se = seas!.episodes[mi];
+                host.storage.markVodWatched(se.url, targetWatched, (se.durationSec || 0) * 1000);
+              }
+              renderSeasons(false);
+              renderEpisodes();
+              focusElement(epRows[idx] || (epHost.firstElementChild as HTMLElement));
+              showToast(targetWatched ? seas!.label + ' marked watched ✓' : seas!.label + ' unmarked');
             }
           });
         };

@@ -221,6 +221,11 @@ export interface StreamVersionOption {
   sourceLabel: string;
 }
 
+export interface SeriesQueueEntry {
+  seasonKey: string;
+  episode: SeriesEpisode;
+}
+
 export interface PlayerSession {
   title: string;
   url: string;
@@ -228,6 +233,7 @@ export interface PlayerSession {
   streamId?: string;
   isVod?: boolean;
   resumePosMs?: number;
+  expectedDurMs?: number;
   compatMode?: boolean;
   channelList?: Array<{ name: string; url: string; streamId?: string; subtitle?: string }>;
   channelIndex?: number;
@@ -236,7 +242,8 @@ export interface PlayerSession {
     seriesName: string;
     seasonKey: string;
     episode: SeriesEpisode;
-    nextAfter?: SeriesEpisode;
+    queue?: SeriesQueueEntry[];
+    queueIndex?: number;
   };
   backSection?: PlayerBackTarget;
 }

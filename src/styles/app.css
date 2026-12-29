@@ -397,6 +397,18 @@ body.player-active #av-player {
   background: #dc303a;
 }
 
+.action-row-badge.watched {
+  background: rgba(56, 193, 114, 0.16);
+  border: 1px solid #38c172;
+  color: #38c172;
+}
+
+.action-row:focus .action-row-badge.watched {
+  background: #237a47;
+  border-color: #f5f7fa;
+  color: #f5f7fa;
+}
+
 /* 3-Column TV Guide & Free TV Workspace */
 .guide-workspace {
   flex: 1;
