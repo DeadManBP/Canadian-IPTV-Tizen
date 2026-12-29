@@ -1,3 +1,4 @@
+import { invalidateSeriesDetailCache } from '../api/xtream';
 import { AvPlayController } from '../player/avplayController';
 import { escapeHtml, formatDurationMs, rewriteLiveOutputFormat } from '../store/helpers';
 import { AppStorage } from '../store/storage';
@@ -74,6 +75,7 @@ export class PlayerOverlay {
     this.completedSessionUrl = '';
     this.progressSaveAt = 0;
     this.root.style.display = 'block';
+    this.bufferingEl.style.display = 'none';
     this.errorEl.style.display = 'none';
     this.statsEl.style.display = 'none';
     this.statsVisible = false;
@@ -247,6 +249,13 @@ export class PlayerOverlay {
 
   public onError(message: string): void {
     if (!this.session) return;
+    if (this.session.backSection === 'SERIES_DETAIL' || this.session.seriesNextEpisode) {
+      var sid =
+        (this.session.seriesNextEpisode && this.session.seriesNextEpisode.seriesId) ||
+        this.deps.storage.getSettings().last_opened_series_id ||
+        undefined;
+      invalidateSeriesDetailCache(sid);
+    }
     var backLabel =
       this.session.backSection === 'SERIES_DETAIL' ? '← Back to Episodes' : '← Back to Listing';
     this.errorEl.style.display = 'block';
@@ -270,7 +279,15 @@ export class PlayerOverlay {
     retryBtn.addEventListener('click', () => {
       if (!this.session) return;
       this.errorEl.style.display = 'none';
-      this.start(this.session);
+      var retrySession = this.session;
+      if (retrySession.isVod) {
+        var curPos = this.deps.avplay.getPositionMs();
+        var bestPos = curPos > 5000 ? curPos : retrySession.resumePosMs || 0;
+        if (bestPos !== (retrySession.resumePosMs || 0)) {
+          retrySession = Object.assign({}, retrySession, { resumePosMs: bestPos });
+        }
+      }
+      this.start(retrySession);
     });
     altBtn.addEventListener('click', () => {
       this.errorEl.style.display = 'none';

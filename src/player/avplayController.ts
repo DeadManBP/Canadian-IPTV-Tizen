@@ -34,12 +34,63 @@ export class AvPlayController {
   private readonly maxReconnectAttempts = 5;
   private reconnectTimer: number | null = null;
   private completionTimer: number | null = null;
+  private openCooldownTimer: number | null = null;
+  private postPlaySeekTimer: number | null = null;
+  private openSeq = 0;
+  private attemptSeq = 0;
+  private pendingSeekMs = 0;
+  private hadNativeSession = false;
+  private lastNativeClosedAt = 0;
+  private lastSessionErrored = false;
+  private bufferingShown = false;
+  private healthyTicksSinceAttempt = 0;
+  private wasSuspended = false;
+  private wasPlayingBeforeSuspend = false;
   private completedHandled = false;
   private fallbackVideo: HTMLVideoElement | null = null;
   private lastSubtitleText = '';
 
   constructor(events: AvPlayEvents) {
     this.events = events;
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (!this.hasNativeAvPlay() || !this.currentUrl || this.completedHandled) return;
+        var av = window.webapis!.avplay!;
+        if (document.hidden) {
+          this.wasPlayingBeforeSuspend = this.isPlaying;
+          this.wasSuspended = true;
+          this.stopStallWatchdog();
+          try {
+            if (typeof av.suspend === 'function') av.suspend();
+            else if (this.isPlaying) av.pause();
+          } catch (_suspErr) {
+            // ignore suspend errors
+          }
+        } else if (this.wasSuspended) {
+          var resumePlay = this.wasPlayingBeforeSuspend;
+          this.wasSuspended = false;
+          this.wasPlayingBeforeSuspend = false;
+          try {
+            if (typeof av.restore === 'function') {
+              av.restore(this.currentUrl, this.currentPosMs, false);
+            }
+            if (resumePlay) {
+              if (!this.isPlaying) av.play();
+              this.isPlaying = true;
+              this.lastProgressAt = Date.now();
+              this.startStallWatchdog();
+            } else {
+              av.pause();
+              this.isPlaying = false;
+            }
+          } catch (_restErr) {
+            if (resumePlay) {
+              this.startNativeAvPlay(this.currentUrl, this.currentPosMs, this.compatMode);
+            }
+          }
+        }
+      });
+    }
   }
 
   public hasNativeAvPlay(): boolean {
@@ -70,9 +121,31 @@ export class AvPlayController {
   private stopAndCloseNative(): void {
     if (!this.hasNativeAvPlay()) return;
     var av = window.webapis!.avplay!;
+    var noop = () => {};
     try {
-      var st = av.getState();
-      if (st && st !== 'NONE' && st !== 'IDLE') av.stop();
+      av.setListener({
+        onbufferingstart: noop,
+        onbufferingprogress: noop,
+        onbufferingcomplete: noop,
+        oncurrentplaytime: noop,
+        onstreamcompleted: noop,
+        onsubtitlechange: noop,
+        onerror: noop
+      });
+    } catch (_listenerErr) {
+      // ignore listener clear failure
+    }
+    var st = '';
+    try {
+      st = av.getState() || '';
+    } catch (_getErr) {
+      st = '';
+    }
+    if (st === 'NONE') {
+      return;
+    }
+    try {
+      if (st && st !== 'IDLE') av.stop();
     } catch (_stopErr) {
       // ignore stop state transition error
     }
@@ -81,6 +154,7 @@ export class AvPlayController {
     } catch (_closeErr) {
       // ignore already closed
     }
+    this.lastNativeClosedAt = Date.now();
   }
 
   private isNearEndOfStream(): boolean {
@@ -98,6 +172,10 @@ export class AvPlayController {
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
+    }
+    if (this.postPlaySeekTimer !== null) {
+      window.clearTimeout(this.postPlaySeekTimer);
+      this.postPlaySeekTimer = null;
     }
     var snapPos = this.currentPosMs;
     var snapDur = this.currentDurMs;
@@ -125,8 +203,13 @@ export class AvPlayController {
     this.currentDurMs = 0;
     this.currentSpeed = 1.0;
     this.compatMode = compatMode;
+    this.selectedAudioIndex = -1;
+    this.selectedTextIndex = -1;
+    this.subtitleDisabled = false;
     this.reconnectAttempts = 0;
     this.completedHandled = false;
+    this.wasSuspended = false;
+    this.wasPlayingBeforeSuspend = false;
     this.lastSubtitleText = '';
     this.lastProgressMs = 0;
     this.lastProgressAt = Date.now();
@@ -138,7 +221,21 @@ export class AvPlayController {
     }
 
     if (this.hasNativeAvPlay()) {
-      this.startNativeAvPlay(cleanUrl, this.currentPosMs, compatMode);
+      var minCooldown = this.lastSessionErrored ? 480 : 300;
+      var elapsed = this.lastNativeClosedAt > 0 ? Date.now() - this.lastNativeClosedAt : 9999;
+      if (this.hadNativeSession && elapsed < minCooldown) {
+        var seq = this.openSeq;
+        var waitMs = minCooldown - elapsed;
+        this.bufferingShown = true;
+        this.events.onBuffering(true, 0);
+        this.openCooldownTimer = window.setTimeout(() => {
+          this.openCooldownTimer = null;
+          if (seq !== this.openSeq || !this.currentUrl) return;
+          this.startNativeAvPlay(cleanUrl, this.currentPosMs, compatMode);
+        }, waitMs);
+      } else {
+        this.startNativeAvPlay(cleanUrl, this.currentPosMs, compatMode);
+      }
     } else {
       this.startFallbackVideo(cleanUrl, this.currentPosMs);
     }
@@ -146,8 +243,44 @@ export class AvPlayController {
 
   private startNativeAvPlay(url: string, resumePosMs: number, compat: boolean): void {
     var av = window.webapis!.avplay!;
+    var seq = ++this.attemptSeq;
+    var sessionAtStart = this.openSeq;
+    var isStale = () => seq !== this.attemptSeq || sessionAtStart !== this.openSeq || !this.currentUrl;
+
     try {
       this.stopAndCloseNative();
+      this.hadNativeSession = true;
+      this.lastSessionErrored = false;
+      this.pendingSeekMs = resumePosMs > 0 ? resumePosMs : 0;
+      this.healthyTicksSinceAttempt = 0;
+      this.bufferingShown = true;
+      if (this.postPlaySeekTimer !== null) {
+        window.clearTimeout(this.postPlaySeekTimer);
+        this.postPlaySeekTimer = null;
+      }
+
+      var flushPendingSeek = () => {
+        if (isStale() || !this.isPlaying || this.pendingSeekMs <= 0) return;
+        var targetMs = this.pendingSeekMs;
+        this.pendingSeekMs = 0;
+        if (this.postPlaySeekTimer !== null) {
+          window.clearTimeout(this.postPlaySeekTimer);
+          this.postPlaySeekTimer = null;
+        }
+        try {
+          av.seekTo(
+            targetMs,
+            () => {
+              if (!isStale()) this.lastProgressAt = Date.now();
+            },
+            () => {
+              // ignore non-seekable streams gracefully
+            }
+          );
+        } catch (_seekErr) {
+          // ignore non-seekable streams
+        }
+      };
 
       av.open(url);
       av.setDisplayRect(0, 0, 1920, 1080);
@@ -166,7 +299,7 @@ export class AvPlayController {
       }
 
       try {
-        av.setTimeoutForBuffering(compat ? 18 : 10);
+        av.setTimeoutForBuffering(compat ? 30 : 20);
       } catch (_ignored) {
         // optional
       }
@@ -181,24 +314,42 @@ export class AvPlayController {
 
       av.setListener({
         onbufferingstart: () => {
-          if (this.completedHandled) return;
+          if (isStale() || this.completedHandled) return;
+          this.bufferingShown = true;
           this.events.onBuffering(true, 0);
         },
         onbufferingprogress: (pct: number) => {
-          if (this.completedHandled) return;
+          if (isStale() || this.completedHandled) return;
+          this.bufferingShown = true;
           this.events.onBuffering(true, pct);
         },
         onbufferingcomplete: () => {
+          if (isStale() || this.completedHandled) return;
+          this.bufferingShown = false;
           this.reconnectAttempts = 0;
           this.lastProgressAt = Date.now();
           this.events.onBuffering(false, 100);
         },
         oncurrentplaytime: (ms: number) => {
-          if (this.completedHandled) return;
+          if (isStale() || this.completedHandled) return;
+          if (this.pendingSeekMs > 0) {
+            flushPendingSeek();
+            return;
+          }
           this.currentPosMs = ms;
           if (ms !== this.lastProgressMs) {
             this.lastProgressMs = ms;
             this.lastProgressAt = Date.now();
+            this.healthyTicksSinceAttempt++;
+            if (this.healthyTicksSinceAttempt >= 2) {
+              if (this.bufferingShown) {
+                this.bufferingShown = false;
+                this.events.onBuffering(false, 100);
+              }
+              if (this.reconnectAttempts > 0) {
+                this.reconnectAttempts = 0;
+              }
+            }
           }
           try {
             var d = av.getDuration();
@@ -211,12 +362,15 @@ export class AvPlayController {
           this.events.onTimeUpdate(this.currentPosMs, this.currentDurMs);
         },
         onstreamcompleted: () => {
+          if (isStale()) return;
           this.schedulePlaybackCompleted();
         },
         onsubtitlechange: (_dur: number, text: string) => {
+          if (isStale()) return;
           this.lastSubtitleText = (text || '').replace(/<[^>]+>/g, '').trim();
         },
         onerror: (errType: string) => {
+          if (isStale()) return;
           this.handlePlaybackFailure('AVPlay error: ' + this.formatErrorDetail(errType));
         }
       });
@@ -224,41 +378,32 @@ export class AvPlayController {
       this.events.onBuffering(true, 0);
       av.prepareAsync(
         () => {
+          if (isStale()) {
+            this.stopAndCloseNative();
+            return;
+          }
           try {
-            var seekedBeforePlay = false;
-            if (resumePosMs > 0) {
-              try {
-                av.seekTo(resumePosMs, () => {}, () => {});
-                seekedBeforePlay = true;
-              } catch (_ignored) {
-                seekedBeforePlay = false;
-              }
-            }
             av.play();
             this.isPlaying = true;
             this.lastProgressAt = Date.now();
             this.events.onStateChange('PLAYING');
             this.startStallWatchdog();
-            if (resumePosMs > 0 && !seekedBeforePlay) {
-              window.setTimeout(() => {
-                if (!this.isPlaying) return;
-                try {
-                  av.seekTo(resumePosMs, () => {}, () => {});
-                } catch (_ignored) {
-                  // ignore non-seekable
-                }
-              }, 250);
+            if (this.pendingSeekMs > 0) {
+              this.postPlaySeekTimer = window.setTimeout(flushPendingSeek, 350);
             }
           } catch (playErr) {
             this.handlePlaybackFailure(this.formatErrorDetail(playErr));
           }
         },
         (prepErr: unknown) => {
+          if (isStale()) return;
           this.handlePlaybackFailure(this.formatErrorDetail(prepErr) || 'Unable to prepare stream');
         }
       );
     } catch (err) {
-      this.handlePlaybackFailure(this.formatErrorDetail(err));
+      if (!isStale()) {
+        this.handlePlaybackFailure(this.formatErrorDetail(err));
+      }
     }
   }
 
@@ -326,16 +471,25 @@ export class AvPlayController {
       return;
     }
     this.isPlaying = false;
+    this.lastSessionErrored = true;
     this.events.onBuffering(false, 0);
     this.stopStallWatchdog();
-    var attemptLimit = this.lastProgressMs > 0 ? this.maxReconnectAttempts : 1;
+    if (this.postPlaySeekTimer !== null) {
+      window.clearTimeout(this.postPlaySeekTimer);
+      this.postPlaySeekTimer = null;
+    }
+    this.stopAndCloseNative();
+
+    var attemptLimit = this.lastProgressMs > 0 ? this.maxReconnectAttempts : 3;
     if (this.reconnectAttempts < attemptLimit && this.currentUrl) {
       this.reconnectAttempts++;
       var attempt = this.reconnectAttempts;
+      var seq = this.openSeq;
       this.events.onReconnect(attempt, attemptLimit);
-      var delay = Math.min(8000, attempt * 1200);
+      var delay = Math.min(8000, attempt * 1500);
       this.reconnectTimer = window.setTimeout(() => {
-        if (!this.currentUrl) return;
+        this.reconnectTimer = null;
+        if (seq !== this.openSeq || !this.currentUrl) return;
         if (this.hasNativeAvPlay()) {
           this.startNativeAvPlay(this.currentUrl, this.currentPosMs, this.compatMode);
         }
@@ -359,9 +513,19 @@ export class AvPlayController {
           return;
         }
       }
-      if (stalledMs > 28000) {
+      try {
+        var st = window.webapis!.avplay!.getState();
+        if ((st === 'NONE' || st === 'IDLE') && stalledMs >= 4000) {
+          this.lastProgressAt = now;
+          this.handlePlaybackFailure('Native player stopped unexpectedly');
+          return;
+        }
+      } catch (_stateErr) {
+        // ignore state read failure
+      }
+      if (stalledMs > 36000) {
         this.lastProgressAt = now;
-        this.handlePlaybackFailure('Stream timed out (no progress for 28s)');
+        this.handlePlaybackFailure('Stream timed out (no progress for 36s)');
       }
     }, 1000);
   }
@@ -570,7 +734,17 @@ export class AvPlayController {
   }
 
   public close(): void {
+    this.openSeq++;
+    this.attemptSeq++;
     this.stopStallWatchdog();
+    if (this.openCooldownTimer !== null) {
+      window.clearTimeout(this.openCooldownTimer);
+      this.openCooldownTimer = null;
+    }
+    if (this.postPlaySeekTimer !== null) {
+      window.clearTimeout(this.postPlaySeekTimer);
+      this.postPlaySeekTimer = null;
+    }
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -581,9 +755,15 @@ export class AvPlayController {
     }
     this.currentUrl = '';
     this.isPlaying = false;
+    this.pendingSeekMs = 0;
+    this.bufferingShown = false;
+    this.wasSuspended = false;
+    this.wasPlayingBeforeSuspend = false;
     document.body.classList.remove('player-active');
 
-    this.stopAndCloseNative();
+    if (this.hadNativeSession) {
+      this.stopAndCloseNative();
+    }
     if (this.fallbackVideo) {
       try {
         this.fallbackVideo.pause();

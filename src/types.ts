@@ -319,6 +319,7 @@ declare global {
         getCurrentStreamInfo(): AvPlayStreamInfo[];
         setSelectTrack(type: 'VIDEO' | 'AUDIO' | 'TEXT', index: number): void;
         setSilentSubtitle(on: boolean): void;
+        suspend?(): void;
         restore(url?: string, resumeTime?: number, prepare?: boolean): void;
       };
       productinfo?: {

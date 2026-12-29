@@ -38,12 +38,26 @@ const VOD_SCHEMA_VERSION = 2;
 
 var m3uRawCache: Record<string, { text: string; savedAt: number }> = {};
 var m3uSeriesDetailMap: Record<string, SeriesDetail> = {};
-var xtreamSeriesDetailCache: Record<string, SeriesDetail> = {};
+var xtreamSeriesDetailCache: Record<string, { detail: SeriesDetail; savedAt: number }> = {};
+const SERIES_DETAIL_TTL_MS = 15 * 60 * 1000;
 
 export function invalidateVodRuntimeCaches(): void {
   m3uRawCache = {};
   m3uSeriesDetailMap = {};
   xtreamSeriesDetailCache = {};
+}
+
+export function invalidateSeriesDetailCache(seriesId?: string): void {
+  if (!seriesId) {
+    xtreamSeriesDetailCache = {};
+    return;
+  }
+  var keys = Object.keys(xtreamSeriesDetailCache);
+  for (var i = 0; i < keys.length; i++) {
+    if (keys[i].indexOf(':' + seriesId) !== -1) {
+      delete xtreamSeriesDetailCache[keys[i]];
+    }
+  }
 }
 
 async function fetchM3uRawCached(src: PlaylistSource, storage: AppStorage, forceRefresh: boolean): Promise<string> {
@@ -785,8 +799,9 @@ export async function fetchSeriesDetail(
   }
 
   var cacheKey = source.id + ':' + seriesId;
-  if (xtreamSeriesDetailCache[cacheKey]) {
-    return xtreamSeriesDetailCache[cacheKey];
+  var cachedDetail = xtreamSeriesDetailCache[cacheKey];
+  if (cachedDetail && Date.now() - cachedDetail.savedAt < SERIES_DETAIL_TTL_MS) {
+    return cachedDetail.detail;
   }
 
   var server = normalizeServerUrl(source.server);
@@ -886,7 +901,7 @@ export async function fetchSeriesDetail(
     seasons: seasons
   };
   if (seasons.length > 0) {
-    xtreamSeriesDetailCache[cacheKey] = detail;
+    xtreamSeriesDetailCache[cacheKey] = { detail: detail, savedAt: Date.now() };
   }
   return detail;
 }
