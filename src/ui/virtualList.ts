@@ -105,15 +105,20 @@ export class VirtualList<T> {
     var bottom = top + rh;
     var curTop = this.viewport.scrollTop;
 
-    if (top < curTop + rh) {
-      this.viewport.scrollTop = Math.max(0, top - rh);
-    } else if (bottom > curTop + vh - rh) {
-      this.viewport.scrollTop = Math.max(0, bottom - vh + rh * 1.5);
+    if (top < curTop + rh || bottom > curTop + vh - rh) {
+      this.viewport.scrollTop = Math.max(0, top - Math.floor((vh - rh) * 0.35));
     }
 
     this.renderWindow(focusDom);
     if (this.opts.onFocusIndex && this.opts.items[idx]) {
       this.opts.onFocusIndex(this.opts.items[idx], idx);
+    }
+    if (focusDom && this.viewport.clientHeight === 0) {
+      window.requestAnimationFrame(() => {
+        if (this.viewport.clientHeight > 0 && idx === this.focusedIndex) {
+          this.scrollToIndex(idx, true);
+        }
+      });
     }
   }
 

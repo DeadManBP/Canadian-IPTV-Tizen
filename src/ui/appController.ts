@@ -27,9 +27,11 @@ import {
   isBackKey,
   isMultilineTextElement,
   isTextEditingElement,
+  markBackHandled,
   moveSpatialFocus,
   registerTizenKeys,
-  TV_KEYS
+  TV_KEYS,
+  wasBackJustHandled
 } from './remote';
 import {
   clearSavedSearchState,
@@ -434,6 +436,26 @@ export class AppController {
   }
 
   private wireGlobalKeyHandler(): void {
+    var handleGlobalBack = (activeEl: HTMLElement | null) => {
+      var seriesBackHost = this.contentEl.querySelector('[data-series-back]') as HTMLElement | null;
+      if (seriesBackHost) {
+        var backTarget = (seriesBackHost.getAttribute('data-series-back') as NavSection) || 'SERIES';
+        this.navigate(backTarget);
+        return;
+      }
+      if (this.contentEl.contains(activeEl) && !this.navRailHidden) {
+        this.focusNavRail();
+        return;
+      }
+      if (this.activeSection !== 'HOME') {
+        this.navigate('HOME');
+        return;
+      }
+      showConfirm('⏻', 'Exit Canadian IPTV?', 'Return to Samsung Smart Hub?', 'Exit App').then((ok) => {
+        if (ok) this.exitTizenApp();
+      });
+    };
+
     // Capture phase: only intercept hardware/player/Back/shortcut keys
     window.addEventListener(
       'keydown',
@@ -450,6 +472,9 @@ export class AppController {
         }
 
         if (this.playerOverlay.isActive()) {
+          if (isBackKey(e)) {
+            markBackHandled();
+          }
           if (this.playerOverlay.handleKey(e)) {
             e.stopPropagation();
           }
@@ -461,23 +486,8 @@ export class AppController {
           if (isTextEditingElement(activeEl) && code !== TV_KEYS.BACK) return;
           e.preventDefault();
           e.stopPropagation();
-          var seriesBackHost = this.contentEl.querySelector('[data-series-back]') as HTMLElement | null;
-          if (seriesBackHost) {
-            var backTarget = (seriesBackHost.getAttribute('data-series-back') as NavSection) || 'SERIES';
-            this.navigate(backTarget);
-            return;
-          }
-          if (this.contentEl.contains(activeEl) && !this.navRailHidden) {
-            this.focusNavRail();
-            return;
-          }
-          if (this.activeSection !== 'HOME') {
-            this.navigate('HOME');
-            return;
-          }
-          showConfirm('⏻', 'Exit Canadian IPTV?', 'Return to Samsung Smart Hub?', 'Exit App').then((ok) => {
-            if (ok) this.exitTizenApp();
-          });
+          markBackHandled();
+          handleGlobalBack(activeEl);
           return;
         }
 
@@ -581,11 +591,12 @@ export class AppController {
     window.addEventListener('tizenhwkey', (e: Event) => {
       var hw = e as unknown as { keyName?: string };
       if (hw && hw.keyName === 'back') {
-        if (hasActiveModal()) return;
+        if (hasActiveModal() || wasBackJustHandled(350)) return;
+        markBackHandled();
         if (this.playerOverlay.isActive()) {
-          this.exitPlayerToSection();
-        } else if (this.activeSection !== 'HOME') {
-          this.navigate('HOME');
+          this.exitPlayerToSection(this.lastSessionBackSection);
+        } else {
+          handleGlobalBack(document.activeElement as HTMLElement | null);
         }
       }
     });

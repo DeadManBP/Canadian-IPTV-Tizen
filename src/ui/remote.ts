@@ -88,11 +88,29 @@ export function isMultilineTextElement(el: Element | null): boolean {
   return tag === 'TEXTAREA' || tag === 'SELECT';
 }
 
+var lastBackHandledAt = 0;
+
+export function markBackHandled(): void {
+  lastBackHandledAt = Date.now();
+}
+
+export function wasBackJustHandled(windowMs?: number): boolean {
+  return Date.now() - lastBackHandledAt < (windowMs || 350);
+}
+
 export function isBackKey(e: KeyboardEvent): boolean {
   var code = e.keyCode || e.which;
-  if (code === TV_KEYS.BACK || code === 27) return true;
+  if (code === TV_KEYS.BACK || code === 27 || code === 461) return true;
   if (code === 8 && !isTextEditingElement(document.activeElement)) return true;
-  if (e.key === 'XF86Back' || e.key === 'GoBack' || e.key === 'Escape') return true;
+  if (
+    e.key === 'XF86Back' ||
+    e.key === 'GoBack' ||
+    e.key === 'Escape' ||
+    e.key === 'BrowserBack' ||
+    e.key === 'Back'
+  ) {
+    return true;
+  }
   return false;
 }
 

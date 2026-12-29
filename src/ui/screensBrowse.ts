@@ -36,7 +36,7 @@ import {
   VodCatalog,
   VodSortMode
 } from '../types';
-import { showConfirm, showMenu, showMessage, showToast } from './dialogs';
+import { showConfirm, showMenu, showMessage, showResumeDialog, showToast } from './dialogs';
 import { attachLongPressOk, focusElement, isLeftKey, isRightKey, moveSpatialFocus, TV_KEYS } from './remote';
 import { VirtualList } from './virtualList';
 
@@ -2283,19 +2283,20 @@ function playVodWithResumeCheck(
   var prog = host.storage.getVodProgress(url);
   if (host.storage.hasResumePoint(prog)) {
     var stamp = formatDurationMs(prog!.pos);
-    showConfirm(
+    showResumeDialog(
       '▶',
       title,
       'You watched up to ' + stamp + '. Would you like to resume or start over?',
       '▶  Resume (' + stamp + ')',
       '⟲  Start Over'
-    ).then((resume) => {
+    ).then((choice) => {
+      if (!choice) return;
       host.playSession({
         title: title,
         url: url,
         subtitle: subtitle,
         isVod: true,
-        resumePosMs: resume ? prog!.pos : 0,
+        resumePosMs: choice === 'resume' ? prog!.pos : 0,
         expectedDurMs: expectedDurMs,
         backSection: backSection,
         seriesNextEpisode: seriesMeta
@@ -2615,10 +2616,21 @@ export async function renderVodCatalogScreen(
     if (matchLastOpened) {
       var stNow = host.storage.getSettings();
       var matchTarget = series ? stNow.last_opened_series_id || '' : host.lastPlayingUrl || '';
+      var fallbackName = series ? stNow.last_opened_series_name || '' : host.lastPlayingName || '';
+      var matched = false;
       if (matchTarget) {
         for (var mi = 0; mi < displayList.length; mi++) {
           if (series ? displayList[mi].item.id === matchTarget : displayList[mi].item.url === matchTarget) {
             startIdx = mi;
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (!matched && fallbackName) {
+        for (var ni = 0; ni < displayList.length; ni++) {
+          if (displayList[ni].item.name === fallbackName) {
+            startIdx = ni;
             break;
           }
         }
@@ -2926,10 +2938,23 @@ export async function openSeriesDetailScreen(
   wrap.appendChild(epHost);
 
   var savedSeason = host.storage.getSettings().last_opened_series_season || '';
+  var matchedPlayingSeason = '';
+  if (restoreEpisodeFocus && host.lastPlayingUrl) {
+    for (var msi = 0; msi < detail.seasons.length && !matchedPlayingSeason; msi++) {
+      var mSeas = detail.seasons[msi];
+      for (var mei = 0; mei < mSeas.episodes.length; mei++) {
+        if (mSeas.episodes[mei].url === host.lastPlayingUrl) {
+          matchedPlayingSeason = mSeas.seasonKey;
+          break;
+        }
+      }
+    }
+  }
   var activeSeason =
-    restoreEpisodeFocus && savedSeason && detail.seasons.some((x) => x.seasonKey === savedSeason)
+    matchedPlayingSeason ||
+    (restoreEpisodeFocus && savedSeason && detail.seasons.some((x) => x.seasonKey === savedSeason)
       ? savedSeason
-      : detail.seasons[0].seasonKey;
+      : detail.seasons[0].seasonKey);
 
   var focusActiveSeasonTab = () => {
     var activeTab = (seasonsRow.querySelector('.tv-btn.active') ||
@@ -3173,7 +3198,12 @@ export async function openSeriesDetailScreen(
             openEpOptions();
           }
         });
-        if (host.lastPlayingUrl && ep.url === host.lastPlayingUrl) {
+        if (
+          (host.lastPlayingUrl && ep.url === host.lastPlayingUrl) ||
+          (!restoreTarget &&
+            host.lastPlayingName &&
+            host.lastPlayingName.indexOf(detail.name + ' • S' + seas.seasonKey + 'E' + ep.episodeNum + ' ') === 0)
+        ) {
           restoreTarget = row;
         }
         epRows.push(row);
@@ -3189,7 +3219,12 @@ export async function openSeriesDetailScreen(
   var restoredEp = renderEpisodes();
   if (restoreEpisodeFocus && restoredEp) {
     focusElement(restoredEp);
-    restoredEp.scrollIntoView({ block: 'nearest' });
+    restoredEp.scrollIntoView({ block: 'center' });
+    window.requestAnimationFrame(() => {
+      if (restoredEp && document.body.contains(restoredEp)) {
+        restoredEp.scrollIntoView({ block: 'center' });
+      }
+    });
   } else {
     focusActiveSeasonTab();
   }
@@ -3330,9 +3365,47 @@ export function renderFavouritesScreen(host: BrowseHost): void {
     openChannelOptionsDialog(host, ch, () => renderFavouritesScreen(host), items, idx, 'FAVOURITES');
   };
 
+  var stFav = host.storage.getSettings();
+  var favStartIdx = 0;
+  var favMatched = false;
+  if (host.lastPlayingUrl) {
+    for (var fi = 0; fi < items.length; fi++) {
+      if (!items[fi].isSeries && items[fi].url === host.lastPlayingUrl) {
+        favStartIdx = fi;
+        favMatched = true;
+        break;
+      }
+    }
+  }
+  if (!favMatched && stFav.last_opened_series_id) {
+    for (var fsi = 0; fsi < items.length; fsi++) {
+      if (items[fsi].isSeries) {
+        var sid = items[fsi].seriesId || items[fsi].url;
+        if (sid === stFav.last_opened_series_id) {
+          favStartIdx = fsi;
+          favMatched = true;
+          break;
+        }
+      }
+    }
+  }
+  if (!favMatched && (host.lastPlayingName || stFav.last_opened_series_name)) {
+    for (var fni = 0; fni < items.length; fni++) {
+      if (items[fni].isSeries && stFav.last_opened_series_name && items[fni].name === stFav.last_opened_series_name) {
+        favStartIdx = fni;
+        break;
+      }
+      if (!items[fni].isSeries && host.lastPlayingName && items[fni].name === host.lastPlayingName) {
+        favStartIdx = fni;
+        break;
+      }
+    }
+  }
+
   var vList = new VirtualList<FavRowItem>({
     container: listEl,
     items: items,
+    initialIndex: favStartIdx,
     rowHeight: window.innerWidth >= 1400 ? 88 : 66,
     renderRow: (ch, _idx, el) => {
       var epg = !ch.isSeries && !ch.isMovie && ch.streamId ? host.epgCache[ch.streamId] : null;
@@ -3379,5 +3452,5 @@ export function renderFavouritesScreen(host: BrowseHost): void {
     }
   });
 
-  vList.focusIndex(0, true);
+  vList.focusIndex(favStartIdx, true);
 }

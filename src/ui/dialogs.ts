@@ -2,6 +2,7 @@ import { escapeHtml } from '../store/helpers';
 import {
   focusElement,
   isBackKey,
+  markBackHandled,
   moveSpatialFocus,
   TV_KEYS
 } from './remote';
@@ -100,6 +101,7 @@ function openModalShell(
       if (isBackKey(e)) {
         e.preventDefault();
         e.stopPropagation();
+        markBackHandled();
         close(null);
         return;
       }
@@ -175,6 +177,33 @@ export function showConfirm(
       { label: confirmLabel, primary: true, value: true }
     ]
   ).then((v) => v === true);
+}
+
+export function showResumeDialog(
+  icon: string,
+  title: string,
+  bodyText: string,
+  resumeLabel: string,
+  restartLabel: string
+): Promise<'resume' | 'restart' | null> {
+  return openModalShell(
+    icon,
+    title,
+    (body) => {
+      var p = document.createElement('div');
+      p.style.whiteSpace = 'pre-wrap';
+      p.style.color = '#f5f7fa';
+      p.style.fontSize = '16px';
+      p.style.lineHeight = '1.5';
+      p.textContent = bodyText;
+      body.appendChild(p);
+    },
+    [
+      { label: '← Cancel', value: null },
+      { label: restartLabel, value: 'restart' },
+      { label: resumeLabel, primary: true, value: 'resume' }
+    ]
+  ).then((v) => (v === 'resume' || v === 'restart' ? v : null));
 }
 
 export function showMenu(
