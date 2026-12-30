@@ -1,5 +1,6 @@
 import { ChannelItem, FreeTvCatalog, ProviderCategory } from '../types';
 import {
+  FAST_FREE_SOURCES,
   FREE_SOURCES,
   FREE_TV_CANADA_MD_URL,
   IPTV_ORG_CATEGORY_ORDER,
@@ -114,13 +115,153 @@ export function parseFreeTvMarkdown(mdText: string): ParsedM3uResult['entries'] 
 const FREE_CACHE_KEY = 'free_tv_catalog_v1';
 const FREE_TTL_MS = 2 * 3600 * 1000;
 
+function isTubiUrl(lowerUrl: string): boolean {
+  return (
+    lowerUrl.indexOf('tubi.io') !== -1 ||
+    lowerUrl.indexOf('tubi.video') !== -1 ||
+    lowerUrl.indexOf('tubitv.com') !== -1
+  );
+}
+
+function classifyFastFreeStream(
+  streamUrl: string,
+  chName: string,
+  fallbackSrcId: string
+): { catId: string; label: string } | null {
+  if (!streamUrl) return null;
+  var low = streamUrl.toLowerCase();
+  if (isTubiUrl(low)) return { catId: 'BLOCKED_TUBI', label: '' };
+
+  if (fallbackSrcId && fallbackSrcId.indexOf('fast_') === 0) {
+    for (var fi = 0; fi < FAST_FREE_SOURCES.length; fi++) {
+      if (FAST_FREE_SOURCES[fi].id === fallbackSrcId) {
+        return { catId: FAST_FREE_SOURCES[fi].id, label: FAST_FREE_SOURCES[fi].label };
+      }
+    }
+  }
+
+  var nameLow = ' ' + (chName || '').toLowerCase() + ' ';
+  var region = '';
+  if (
+    fallbackSrcId === 'iptvorg_ca' ||
+    low.indexOf('-ca.') !== -1 ||
+    low.indexOf('-ca/') !== -1 ||
+    low.indexOf('samsungca') !== -1 ||
+    nameLow.indexOf(' canada') !== -1 ||
+    nameLow.indexOf(' (ca)') !== -1
+  ) {
+    region = 'ca';
+  } else if (
+    fallbackSrcId === 'iptvorg_uk' ||
+    low.indexOf('-uk.') !== -1 ||
+    low.indexOf('-gb.') !== -1 ||
+    low.indexOf('-uk/') !== -1 ||
+    low.indexOf('samsunguk') !== -1 ||
+    nameLow.indexOf(' (uk)') !== -1 ||
+    nameLow.indexOf(' uk ') !== -1
+  ) {
+    region = 'uk';
+  } else if (
+    fallbackSrcId === 'iptvorg_au' ||
+    low.indexOf('-au.') !== -1 ||
+    low.indexOf('-au/') !== -1 ||
+    low.indexOf('samsungau') !== -1 ||
+    nameLow.indexOf(' australia') !== -1 ||
+    nameLow.indexOf(' (au)') !== -1
+  ) {
+    region = 'au';
+  } else if (
+    fallbackSrcId === 'iptvorg_us' ||
+    low.indexOf('-us.') !== -1 ||
+    low.indexOf('-us-') !== -1 ||
+    low.indexOf('-us/') !== -1 ||
+    low.indexOf('samsungus') !== -1 ||
+    low.indexOf('rokuus') !== -1 ||
+    nameLow.indexOf(' usa') !== -1 ||
+    nameLow.indexOf(' (us)') !== -1
+  ) {
+    region = 'us';
+  }
+
+  if (
+    low.indexOf('jmp2.uk/plu-') !== -1 ||
+    low.indexOf('pluto.tv/') !== -1 ||
+    low.indexOf('i.mjh.nz/plutotv') !== -1 ||
+    low.indexOf('-pluto.') !== -1 ||
+    low.indexOf('-pluto/') !== -1
+  ) {
+    if (region === 'ca') return { catId: 'fast_pluto_ca', label: '🇨🇦 Pluto TV (Canada)' };
+    if (region === 'uk') return { catId: 'fast_pluto_uk', label: '🇬🇧 Pluto TV (UK)' };
+    if (region === 'us') return { catId: 'fast_pluto_us', label: '🇺🇸 Pluto TV (USA)' };
+    return { catId: 'fast_pluto_intl', label: '🌐 Pluto TV (Global)' };
+  }
+  if (
+    low.indexOf('samsung.wurl.tv') !== -1 ||
+    low.indexOf('jmp2.uk/stvp-') !== -1 ||
+    low.indexOf('samsungca') !== -1 ||
+    low.indexOf('samsungus') !== -1 ||
+    low.indexOf('samsunguk') !== -1 ||
+    low.indexOf('samsungau') !== -1 ||
+    low.indexOf('samsungheadend') !== -1 ||
+    low.indexOf('-samsung.') !== -1
+  ) {
+    if (region === 'ca') return { catId: 'fast_samsung_ca', label: '🇨🇦 Samsung TV Plus (Canada)' };
+    if (region === 'uk') return { catId: 'fast_samsung_uk', label: '🇬🇧 Samsung TV Plus (UK)' };
+    if (region === 'au') return { catId: 'fast_samsung_au', label: '🇦🇺 Samsung TV Plus (Australia)' };
+    if (region === 'us') return { catId: 'fast_samsung_us', label: '🇺🇸 Samsung TV Plus (USA)' };
+    return { catId: 'fast_samsung_intl', label: '🌐 Samsung TV Plus (Global)' };
+  }
+  if (
+    low.indexOf('.plex.wurl.tv') !== -1 ||
+    low.indexOf('/dist/plex/') !== -1 ||
+    low.indexOf('-plex/') !== -1 ||
+    low.indexOf('-plex.') !== -1 ||
+    low.indexOf('-plex-us') !== -1 ||
+    low.indexOf('-plex-ca') !== -1 ||
+    low.indexOf('-plex-uk') !== -1
+  ) {
+    if (region === 'us') return { catId: 'fast_plex_us', label: '🇺🇸 Plex Live TV (USA)' };
+    return { catId: 'fast_plex_intl', label: '🌐 Plex Live TV (Global)' };
+  }
+  if (
+    low.indexOf('.roku.wurl.tv') !== -1 ||
+    low.indexOf('/dist/roku/') !== -1 ||
+    low.indexOf('-roku/') !== -1 ||
+    low.indexOf('-roku.') !== -1 ||
+    low.indexOf('circle-roku') !== -1
+  ) {
+    return region === 'us'
+      ? { catId: 'fast_roku_us', label: '🇺🇸 Roku Channel (USA)' }
+      : { catId: 'fast_roku_intl', label: '🌐 Roku Channel (Global)' };
+  }
+  if (
+    low.indexOf('.xumo.wurl.tv') !== -1 ||
+    low.indexOf('/dist/xumo/') !== -1 ||
+    low.indexOf('-xumo-') !== -1 ||
+    low.indexOf('-xumo.') !== -1 ||
+    low.indexOf('-xumo/') !== -1
+  ) {
+    return region === 'us'
+      ? { catId: 'fast_xumo_us', label: '🇺🇸 Xumo (USA)' }
+      : { catId: 'fast_xumo_intl', label: '🌐 Xumo (Global)' };
+  }
+  return null;
+}
+
 export async function loadFreeTvCatalog(
   storage: AppStorage,
   forceRefresh: boolean
 ): Promise<FreeTvCatalog> {
+  var includeFast = !!storage.getSettings().include_fast_free_sources;
   if (!forceRefresh) {
     var cached = await storage.getCache<FreeTvCatalog>(FREE_CACHE_KEY);
-    if (cached && cached.channels && cached.channels.length > 0 && Date.now() - cached.savedAt < FREE_TTL_MS) {
+    if (
+      cached &&
+      cached.channels &&
+      cached.channels.length > 0 &&
+      cached.includeFast === includeFast &&
+      Date.now() - cached.savedAt < FREE_TTL_MS
+    ) {
       return cached;
     }
   }
@@ -139,6 +280,13 @@ export async function loadFreeTvCatalog(
   ) => {
     var key = url.trim();
     if (!key) return;
+    var fastInfo = classifyFastFreeStream(key, name, primaryCatId);
+    if (fastInfo) {
+      if (fastInfo.catId === 'BLOCKED_TUBI' || !includeFast) return;
+      primaryCatId = fastInfo.catId;
+      sourceLabel = fastInfo.label;
+    }
+
     if (!catMembership[key]) catMembership[key] = new Set<string>();
     catMembership[key].add(primaryCatId);
 
@@ -188,7 +336,27 @@ export async function loadFreeTvCatalog(
     }
   }
 
-  // Load remaining iptv-org lists in parallel safely
+  // When FAST sources are enabled, fetch Service+Country playlists first so primary labels stay exact
+  if (includeFast) {
+    var fastPromises = FAST_FREE_SOURCES.map((fsrc) =>
+      httpGetText(fsrc.url, 15000)
+        .then((txt) => ({ src: fsrc, txt: txt }))
+        .catch(() => null)
+    );
+    var fastResults = await Promise.all(fastPromises);
+    for (var fr = 0; fr < fastResults.length; fr++) {
+      var fres = fastResults[fr];
+      if (!fres) continue;
+      reachedSources++;
+      var fm3u = parseM3uContent(fres.txt, fres.src.label);
+      for (var fj = 0; fj < fm3u.entries.length; fj++) {
+        var fitem = fm3u.entries[fj];
+        addChannel(fitem.name, fres.src.label, fitem.url, fitem.logo, fres.src.id);
+      }
+    }
+  }
+
+  // Load remaining iptv-org country/language lists in parallel
   var restPromises = FREE_SOURCES.slice(1).map((src) =>
     httpGetText(src.url, 15000)
       .then((txt) => ({ src: src, txt: txt }))
@@ -206,7 +374,7 @@ export async function loadFreeTvCatalog(
     }
   }
 
-  // Overlay iptv-org genres index.category.m3u for English genre categorization
+  // Overlay iptv-org genres index.category.m3u for genre categorization
   var catUrlToGenre: Record<string, string[]> = {};
   try {
     var idxText = await httpGetText(IPTV_ORG_CATEGORY_URL, 16000);
@@ -226,13 +394,7 @@ export async function loadFreeTvCatalog(
     // category overlay optional
   }
 
-  var categories: ProviderCategory[] = [];
   var catCounts: Record<string, number> = {};
-  for (var sIdx = 0; sIdx < FREE_SOURCES.length; sIdx++) {
-    categories.push({ id: FREE_SOURCES[sIdx].id, name: FREE_SOURCES[sIdx].label });
-    catCounts[FREE_SOURCES[sIdx].id] = 0;
-  }
-
   var genrePresent: Record<string, boolean> = {};
   for (var chIdx = 0; chIdx < channels.length; chIdx++) {
     var ch = channels[chIdx];
@@ -248,6 +410,34 @@ export async function loadFreeTvCatalog(
     set.forEach((cid) => {
       catCounts[cid] = (catCounts[cid] || 0) + 1;
     });
+  }
+
+  var categories: ProviderCategory[] = [];
+  for (var sIdx = 0; sIdx < FREE_SOURCES.length; sIdx++) {
+    categories.push({ id: FREE_SOURCES[sIdx].id, name: FREE_SOURCES[sIdx].label });
+    if (typeof catCounts[FREE_SOURCES[sIdx].id] !== 'number') {
+      catCounts[FREE_SOURCES[sIdx].id] = 0;
+    }
+  }
+  if (includeFast) {
+    for (var fsIdx = 0; fsIdx < FAST_FREE_SOURCES.length; fsIdx++) {
+      var fCat = FAST_FREE_SOURCES[fsIdx];
+      if ((catCounts[fCat.id] || 0) > 0) {
+        categories.push({ id: fCat.id, name: fCat.label });
+      }
+    }
+    var intlFast: Array<{ id: string; name: string }> = [
+      { id: 'fast_pluto_intl', name: '🌐 Pluto TV (Global)' },
+      { id: 'fast_samsung_intl', name: '🌐 Samsung TV Plus (Global)' },
+      { id: 'fast_plex_intl', name: '🌐 Plex Live TV (Global)' },
+      { id: 'fast_roku_intl', name: '🌐 Roku Channel (Global)' },
+      { id: 'fast_xumo_intl', name: '🌐 Xumo (Global)' }
+    ];
+    for (var ii = 0; ii < intlFast.length; ii++) {
+      if ((catCounts[intlFast[ii].id] || 0) > 0) {
+        categories.push(intlFast[ii]);
+      }
+    }
   }
 
   for (var oi = 0; oi < IPTV_ORG_CATEGORY_ORDER.length; oi++) {
@@ -275,6 +465,7 @@ export async function loadFreeTvCatalog(
     catMembership: membershipRecord,
     catCounts: catCounts,
     reachedSources: reachedSources,
+    includeFast: includeFast,
     savedAt: Date.now()
   };
 

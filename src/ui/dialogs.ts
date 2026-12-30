@@ -394,3 +394,50 @@ export function showPinKeypad(title: string, subtitle: string): Promise<string |
     }
   ).then((v) => (typeof v === 'string' && v.length === 4 ? v : null));
 }
+
+export function showChoiceDialog<T extends string>(
+  icon: string,
+  title: string,
+  message: string,
+  choices: Array<{ label: string; value: T; primary?: boolean }>
+): Promise<T | null> {
+  return openModalShell(
+    icon,
+    title,
+    (body) => {
+      var msg = document.createElement('div');
+      msg.style.whiteSpace = 'pre-wrap';
+      msg.style.color = '#d5dce6';
+      msg.style.fontSize = '15px';
+      msg.style.lineHeight = '1.45';
+      msg.textContent = message;
+      body.appendChild(msg);
+    },
+    choices.map((c) => ({ label: c.label, value: c.value as unknown, primary: !!c.primary }))
+  ).then((v) => (typeof v === 'string' ? (v as T) : null));
+}
+
+export function showFreeStreamsNoticeDialog(
+  currentFast: boolean,
+  startupMode: boolean
+): Promise<boolean | null> {
+  var msg =
+    'Canadian IPTV does not host, upload, or guarantee broadcast rights for any Free TV streams. ' +
+    'It only aggregates known open and free sources indexed by public community projects (Free-TV/IPTV and iptv-org).\n\n' +
+    '• Public / FTA Only: Direct public and free-to-air broadcasters only (e.g., CBC, CPAC, TVO, BBC, NHK, DW).\n' +
+    '• Community FAST Sources: Categorized Pluto TV, Samsung TV Plus, Plex, Roku & Xumo feeds by service and country. ' +
+    'These rely on third-party redirects, may be geo-restricted, or can stop working under provider Terms of Use.\n' +
+    '• Excluded: Tubi TV is excluded because its streams use DRM/token protection.\n\n' +
+    (startupMode
+      ? 'Choose which Free TV sources to load (you can change this anytime in Settings):'
+      : 'Current mode: ' +
+        (currentFast ? 'All Open + FAST Sources' : 'Public / FTA Broadcasters Only'));
+  return showChoiceDialog<'fast' | 'public'>('ⓘ', 'Free Streams & Open Sources', msg, [
+    { label: 'PUBLIC / FTA ONLY', value: 'public', primary: !startupMode && !currentFast },
+    { label: 'ALL OPEN + FAST', value: 'fast', primary: startupMode || currentFast }
+  ]).then((choice) => {
+    if (choice === 'fast') return true;
+    if (choice === 'public') return false;
+    return null;
+  });
+}

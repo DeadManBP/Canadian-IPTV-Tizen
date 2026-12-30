@@ -352,6 +352,8 @@ export class AppStorage {
         strip_group_prefixes: this.settings.strip_group_prefixes,
         show_player_clock_date: this.settings.show_player_clock_date,
         auto_check_updates: this.settings.auto_check_updates,
+        include_fast_free_sources: this.settings.include_fast_free_sources,
+        free_streams_notice_accepted: this.settings.free_streams_notice_accepted,
         parental_enabled: this.settings.parental_enabled,
         parental_lock_startup: this.settings.parental_lock_startup,
         parental_lock_settings: this.settings.parental_lock_settings,
@@ -393,6 +395,12 @@ export class AppStorage {
       if (typeof s.strip_group_prefixes === 'boolean') next.strip_group_prefixes = s.strip_group_prefixes;
       if (typeof s.show_player_clock_date === 'boolean') next.show_player_clock_date = s.show_player_clock_date;
       if (typeof s.auto_check_updates === 'boolean') next.auto_check_updates = s.auto_check_updates;
+      if (typeof s.include_fast_free_sources === 'boolean') {
+        next.include_fast_free_sources = s.include_fast_free_sources;
+      }
+      if (typeof s.free_streams_notice_accepted === 'boolean') {
+        next.free_streams_notice_accepted = s.free_streams_notice_accepted;
+      }
       if (typeof s.parental_enabled === 'boolean') next.parental_enabled = s.parental_enabled;
       if (typeof s.parental_lock_startup === 'boolean') next.parental_lock_startup = s.parental_lock_startup;
       if (typeof s.parental_lock_settings === 'boolean') next.parental_lock_settings = s.parental_lock_settings;

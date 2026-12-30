@@ -36,7 +36,7 @@ import {
   VodCatalog,
   VodSortMode
 } from '../types';
-import { showConfirm, showMenu, showMessage, showResumeDialog, showToast } from './dialogs';
+import { showConfirm, showFreeStreamsNoticeDialog, showMenu, showMessage, showResumeDialog, showToast } from './dialogs';
 import { attachLongPressOk, focusElement, isLeftKey, isRightKey, moveSpatialFocus, TV_KEYS } from './remote';
 import { VirtualList } from './virtualList';
 
@@ -2024,11 +2024,13 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
   var openFreeOptions = (ch: ChannelItem, idx: number) => {
     var isFav = host.storage.isFavourite(ch.name);
     var versions = host.getVersions(ch.name, ch.url);
+    var curFast = !!host.storage.getSettings().include_fast_free_sources;
     showMenu('★', ch.name, [
       { label: isFav ? '☆  Remove from My List' : '★  Add to My List' },
       { label: '▶  Play ' + ch.name },
       { label: '⇄  Other Versions (' + versions.length + ')' },
-      { label: '↻  Re-check Stream Health' }
+      { label: '↻  Re-check Stream Health' },
+      { label: '⚡  Free Sources: ' + (curFast ? 'All Open + FAST' : 'Public / FTA Only') }
     ]).then((choice) => {
       if (choice === 0) {
         host.storage.setFavourite(
@@ -2073,6 +2075,17 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
         probeStreamHealth(ch.url, 4500).then((ok) => {
           host.streamHealth[ch.url] = ok ? 1 : -1;
           applyFilter(false);
+        });
+      } else if (choice === 4) {
+        showFreeStreamsNoticeDialog(curFast, false).then((picked) => {
+          if (picked !== null) {
+            host.storage.updateSettings({
+              include_fast_free_sources: picked,
+              free_streams_notice_accepted: true
+            });
+            showToast(picked ? 'Free TV: All Open + FAST enabled' : 'Free TV: Public / FTA only');
+            renderFreeTvScreen(host, true);
+          }
         });
       }
     });
@@ -2140,7 +2153,9 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
       live +
       ' live • ' +
       offline +
-      (hideInactive ? ' offline hidden' : ' offline');
+      (hideInactive ? ' offline hidden' : ' offline') +
+      ' • ' +
+      (host.storage.getSettings().include_fast_free_sources ? 'Open + FAST' : 'Public/FTA Only');
 
     if (!vList) {
       vList = new VirtualList<ChannelItem>({

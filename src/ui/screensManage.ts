@@ -13,6 +13,7 @@ import {
 } from '../types';
 import {
   showConfirm,
+  showFreeStreamsNoticeDialog,
   showMenu,
   showMessage,
   showPinKeypad,
@@ -781,6 +782,39 @@ function drawSettingsList(host: ManageHost): void {
         host.storage.updateSettings({ strip_group_prefixes: !s.strip_group_prefixes });
         host.invalidateCatalogCaches();
         drawSettingsList(host);
+      }
+    },
+    {
+      title: 'Free TV Community FAST Sources',
+      sub: 'Include categorized Pluto TV, Samsung TV Plus, Plex, Roku & Xumo (Excludes DRM Tubi)',
+      badge: s.include_fast_free_sources ? 'ALL OPEN + FAST' : 'PUBLIC / FTA ONLY',
+      onSelect: () => {
+        var nextFast = !s.include_fast_free_sources;
+        host.storage.updateSettings({
+          include_fast_free_sources: nextFast,
+          free_streams_notice_accepted: true
+        });
+        host.invalidateCatalogCaches();
+        showToast(nextFast ? 'Free TV: All Open + FAST enabled' : 'Free TV: Public / FTA only');
+        drawSettingsList(host);
+      }
+    },
+    {
+      title: 'Free Streams & Open Sources Notice',
+      sub: 'View disclaimer on open/free sources & FAST Terms of Use',
+      badge: 'VIEW NOTICE',
+      onSelect: () => {
+        showFreeStreamsNoticeDialog(!!s.include_fast_free_sources, false).then((choice) => {
+          if (choice !== null) {
+            host.storage.updateSettings({
+              include_fast_free_sources: choice,
+              free_streams_notice_accepted: true
+            });
+            host.invalidateCatalogCaches();
+            showToast(choice ? 'Free TV: All Open + FAST enabled' : 'Free TV: Public / FTA only');
+            drawSettingsList(host);
+          }
+        });
       }
     },
     {
