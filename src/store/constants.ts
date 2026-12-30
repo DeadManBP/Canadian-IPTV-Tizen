@@ -6,6 +6,9 @@ export const FREE_TV_CANADA_MD_URL =
 export const IPTV_ORG_CATEGORY_URL =
   'https://iptv-org.github.io/iptv/index.category.m3u';
 
+export const IPTV_ORG_LANGUAGE_URL =
+  'https://iptv-org.github.io/iptv/index.language.m3u';
+
 export const FREE_SOURCES: Array<{
   id: string;
   label: string;

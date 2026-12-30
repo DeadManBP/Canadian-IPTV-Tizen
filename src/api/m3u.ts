@@ -4,7 +4,8 @@ import {
   FREE_SOURCES,
   FREE_TV_CANADA_MD_URL,
   IPTV_ORG_CATEGORY_ORDER,
-  IPTV_ORG_CATEGORY_URL
+  IPTV_ORG_CATEGORY_URL,
+  IPTV_ORG_LANGUAGE_URL
 } from '../store/constants';
 import { channelSortKey, compareNormalizedKeys } from '../store/helpers';
 import { AppStorage } from '../store/storage';
@@ -18,6 +19,7 @@ export interface ParsedM3uResult {
     url: string;
     logo: string;
     tvgId: string;
+    lang?: string;
   }>;
 }
 
@@ -39,6 +41,7 @@ export function parseM3uContent(text: string, defaultGroup: string): ParsedM3uRe
   var curGroup = defaultGroup;
   var curLogo = '';
   var curTvgId = '';
+  var curLang = '';
 
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i].trim();
@@ -50,6 +53,7 @@ export function parseM3uContent(text: string, defaultGroup: string): ParsedM3uRe
     if (line.indexOf('#EXTINF:') === 0) {
       curLogo = m3uAttr(line, 'tvg-logo');
       curTvgId = m3uAttr(line, 'tvg-id');
+      curLang = m3uAttr(line, 'tvg-language');
       var gt = m3uAttr(line, 'group-title');
       curGroup = gt || defaultGroup;
       var comma = line.lastIndexOf(',');
@@ -63,12 +67,14 @@ export function parseM3uContent(text: string, defaultGroup: string): ParsedM3uRe
         group: curGroup || defaultGroup,
         url: line,
         logo: curLogo,
-        tvgId: curTvgId
+        tvgId: curTvgId,
+        lang: curLang
       });
       curName = '';
       curGroup = defaultGroup;
       curLogo = '';
       curTvgId = '';
+      curLang = '';
     }
   }
 
@@ -104,7 +110,8 @@ export function parseFreeTvMarkdown(mdText: string): ParsedM3uResult['entries'] 
         group: 'Canada • ' + currentSubGroup,
         url: streamMatch[1],
         logo: logoMatch ? logoMatch[1] : '',
-        tvgId: ''
+        tvgId: '',
+        lang: currentSubGroup
       });
     }
   }
@@ -112,7 +119,7 @@ export function parseFreeTvMarkdown(mdText: string): ParsedM3uResult['entries'] 
   return out;
 }
 
-const FREE_CACHE_KEY = 'free_tv_catalog_v1';
+const FREE_CACHE_KEY = 'free_tv_catalog_v2';
 const FREE_TTL_MS = 2 * 3600 * 1000;
 
 function isTubiUrl(lowerUrl: string): boolean {
@@ -260,6 +267,7 @@ export async function loadFreeTvCatalog(
       cached.channels &&
       cached.channels.length > 0 &&
       cached.includeFast === includeFast &&
+      !!cached.catLangCounts &&
       Date.now() - cached.savedAt < FREE_TTL_MS
     ) {
       return cached;
@@ -269,14 +277,28 @@ export async function loadFreeTvCatalog(
   var urlToIndex: Record<string, number> = {};
   var channels: ChannelItem[] = [];
   var catMembership: Record<string, Set<string>> = {};
+  var channelLangSets: Record<string, Set<string>> = {};
   var reachedSources = 0;
+
+  var addLangTokens = (key: string, rawLang?: string) => {
+    if (!rawLang) return;
+    var parts = rawLang.split(';');
+    for (var pi = 0; pi < parts.length; pi++) {
+      var clean = parts[pi].trim();
+      if (clean && clean.toLowerCase() !== 'undefined') {
+        if (!channelLangSets[key]) channelLangSets[key] = new Set<string>();
+        channelLangSets[key].add(clean);
+      }
+    }
+  };
 
   var addChannel = (
     name: string,
     sourceLabel: string,
     url: string,
     logo: string,
-    primaryCatId: string
+    primaryCatId: string,
+    langHint?: string
   ) => {
     var key = url.trim();
     if (!key) return;
@@ -287,6 +309,7 @@ export async function loadFreeTvCatalog(
       sourceLabel = fastInfo.label;
     }
 
+    if (langHint) addLangTokens(key, langHint);
     if (!catMembership[key]) catMembership[key] = new Set<string>();
     catMembership[key].add(primaryCatId);
 
@@ -309,6 +332,10 @@ export async function loadFreeTvCatalog(
     });
   };
 
+  // Start fetching iptv-org category & language indexes in parallel with country playlists
+  var catIndexPromise = httpGetText(IPTV_ORG_CATEGORY_URL, 16000).catch(() => '');
+  var langIndexPromise = httpGetText(IPTV_ORG_LANGUAGE_URL, 16000).catch(() => '');
+
   // Load Free-TV Canada Markdown (fallback to M3U8 playlist filtered to canada)
   try {
     var mdText = await httpGetText(FREE_TV_CANADA_MD_URL, 12000);
@@ -317,7 +344,7 @@ export async function loadFreeTvCatalog(
       reachedSources++;
       for (var m = 0; m < mdEntries.length; m++) {
         var e = mdEntries[m];
-        addChannel(e.name, FREE_SOURCES[0].label, e.url, e.logo, FREE_SOURCES[0].id);
+        addChannel(e.name, FREE_SOURCES[0].label, e.url, e.logo, FREE_SOURCES[0].id, e.lang);
       }
     }
   } catch (_e) {
@@ -328,7 +355,7 @@ export async function loadFreeTvCatalog(
       for (var f = 0; f < parsed.entries.length; f++) {
         var ent = parsed.entries[f];
         if (!ent.group || ent.group.toLowerCase().indexOf('canada') !== -1) {
-          addChannel(ent.name, FREE_SOURCES[0].label, ent.url, ent.logo, FREE_SOURCES[0].id);
+          addChannel(ent.name, FREE_SOURCES[0].label, ent.url, ent.logo, FREE_SOURCES[0].id, ent.lang);
         }
       }
     } catch (_e2) {
@@ -351,7 +378,7 @@ export async function loadFreeTvCatalog(
       var fm3u = parseM3uContent(fres.txt, fres.src.label);
       for (var fj = 0; fj < fm3u.entries.length; fj++) {
         var fitem = fm3u.entries[fj];
-        addChannel(fitem.name, fres.src.label, fitem.url, fitem.logo, fres.src.id);
+        addChannel(fitem.name, fres.src.label, fitem.url, fitem.logo, fres.src.id, fitem.lang);
       }
     }
   }
@@ -370,31 +397,60 @@ export async function loadFreeTvCatalog(
     var m3u = parseM3uContent(res.txt, res.src.label);
     for (var j = 0; j < m3u.entries.length; j++) {
       var item = m3u.entries[j];
-      addChannel(item.name, res.src.label, item.url, item.logo, res.src.id);
+      var fallbackLang = item.lang || (res.src.id === 'iptvorg_eng' ? 'English' : '');
+      addChannel(item.name, res.src.label, item.url, item.logo, res.src.id, fallbackLang);
     }
   }
 
-  // Overlay iptv-org genres index.category.m3u for genre categorization
+  // Overlay iptv-org genres index.category.m3u & index.language.m3u strictly for matching URLs
   var catUrlToGenre: Record<string, string[]> = {};
-  try {
-    var idxText = await httpGetText(IPTV_ORG_CATEGORY_URL, 16000);
-    var catParsed = parseM3uContent(idxText, 'General');
-    for (var c = 0; c < catParsed.entries.length; c++) {
-      var ce = catParsed.entries[c];
-      if (!catUrlToGenre[ce.url]) catUrlToGenre[ce.url] = [];
-      var groups = ce.group.split(';');
-      for (var g = 0; g < groups.length; g++) {
-        var gName = groups[g].trim();
-        if (gName && catUrlToGenre[ce.url].indexOf(gName) === -1) {
-          catUrlToGenre[ce.url].push(gName);
+  var idxTexts = await Promise.all([catIndexPromise, langIndexPromise]);
+  var idxText = idxTexts[0];
+  var langIdxText = idxTexts[1];
+  if (idxText) {
+    var catLines = idxText.split(/\r?\n/);
+    var curGrp = '';
+    for (var cl = 0; cl < catLines.length; cl++) {
+      var cline = catLines[cl].trim();
+      if (!cline) continue;
+      if (cline.indexOf('#EXTINF:') === 0) {
+        curGrp = m3uAttr(cline, 'group-title');
+        continue;
+      }
+      if (cline.charAt(0) === '#') continue;
+      if (typeof urlToIndex[cline] === 'number' && curGrp) {
+        if (!catUrlToGenre[cline]) catUrlToGenre[cline] = [];
+        var cgroups = curGrp.split(';');
+        for (var cg = 0; cg < cgroups.length; cg++) {
+          var gName = cgroups[cg].trim();
+          if (gName && catUrlToGenre[cline].indexOf(gName) === -1) {
+            catUrlToGenre[cline].push(gName);
+          }
         }
       }
+      curGrp = '';
     }
-  } catch (_ignored) {
-    // category overlay optional
+  }
+  if (langIdxText) {
+    var langLines = langIdxText.split(/\r?\n/);
+    var curLangGrp = '';
+    for (var ll = 0; ll < langLines.length; ll++) {
+      var lline = langLines[ll].trim();
+      if (!lline) continue;
+      if (lline.indexOf('#EXTINF:') === 0) {
+        curLangGrp = m3uAttr(lline, 'group-title');
+        continue;
+      }
+      if (lline.charAt(0) === '#') continue;
+      if (typeof urlToIndex[lline] === 'number' && curLangGrp) {
+        addLangTokens(lline, curLangGrp);
+      }
+      curLangGrp = '';
+    }
   }
 
   var catCounts: Record<string, number> = {};
+  var rawCatLangs: Record<string, Record<string, number>> = {};
   var genrePresent: Record<string, boolean> = {};
   for (var chIdx = 0; chIdx < channels.length; chIdx++) {
     var ch = channels[chIdx];
@@ -407,9 +463,46 @@ export async function loadFreeTvCatalog(
         genrePresent[genres[gi]] = true;
       }
     }
+    var lSet = channelLangSets[ch.url];
+    var effectiveLangs = lSet && lSet.size > 0 ? Array.from(lSet) : ['Other / Unspecified'];
     set.forEach((cid) => {
       catCounts[cid] = (catCounts[cid] || 0) + 1;
+      if (!rawCatLangs[cid]) rawCatLangs[cid] = {};
+      for (var li = 0; li < effectiveLangs.length; li++) {
+        var lName = effectiveLangs[li];
+        rawCatLangs[cid][lName] = (rawCatLangs[cid][lName] || 0) + 1;
+      }
     });
+  }
+
+  var catLangCounts: Record<string, Array<{ lang: string; count: number }>> = {};
+  var langCatKeys = Object.keys(rawCatLangs);
+  for (var lci = 0; lci < langCatKeys.length; lci++) {
+    var lcCid = langCatKeys[lci];
+    var langObj = rawCatLangs[lcCid];
+    var lNames = Object.keys(langObj);
+    var langList: Array<{ lang: string; count: number }> = [];
+    for (var lni = 0; lni < lNames.length; lni++) {
+      langList.push({ lang: lNames[lni], count: langObj[lNames[lni]] });
+    }
+    langList.sort((a, b) => {
+      var aOther = a.lang === 'Other / Unspecified';
+      var bOther = b.lang === 'Other / Unspecified';
+      if (aOther !== bOther) return aOther ? 1 : -1;
+      if (b.count !== a.count) return b.count - a.count;
+      return a.lang.toLowerCase() < b.lang.toLowerCase()
+        ? -1
+        : a.lang.toLowerCase() > b.lang.toLowerCase()
+          ? 1
+          : 0;
+    });
+    catLangCounts[lcCid] = langList;
+  }
+
+  var channelLangsRecord: Record<string, string[]> = {};
+  var clKeys = Object.keys(channelLangSets);
+  for (var cli = 0; cli < clKeys.length; cli++) {
+    channelLangsRecord[clKeys[cli]] = Array.from(channelLangSets[clKeys[cli]]);
   }
 
   var categories: ProviderCategory[] = [];
@@ -466,6 +559,8 @@ export async function loadFreeTvCatalog(
     catCounts: catCounts,
     reachedSources: reachedSources,
     includeFast: includeFast,
+    channelLangs: channelLangsRecord,
+    catLangCounts: catLangCounts,
     savedAt: Date.now()
   };
 

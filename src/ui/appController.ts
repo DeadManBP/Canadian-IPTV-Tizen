@@ -468,6 +468,11 @@ export class AppController {
         this.navigate(backTarget);
         return;
       }
+      var freeSubBackBtn = this.contentEl.querySelector('[data-free-submenu-back]') as HTMLElement | null;
+      if (freeSubBackBtn) {
+        freeSubBackBtn.click();
+        return;
+      }
       if (this.contentEl.contains(activeEl) && !this.navRailHidden) {
         this.focusNavRail();
         return;
