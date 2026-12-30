@@ -17,6 +17,7 @@ import {
 import {
   hasActiveModal,
   showConfirm,
+  showFreeStreamsNoticeDialog,
   showMenu,
   showPinKeypad,
   showToast
@@ -256,6 +257,29 @@ export class AppController {
 
   private openStartupTarget(): void {
     var s = this.storage.getSettings();
+    if (!s.free_streams_notice_accepted) {
+      showFreeStreamsNoticeDialog(!!s.include_fast_free_sources, true).then((choice) => {
+        if (choice !== null) {
+          this.storage.updateSettings({
+            free_streams_notice_accepted: true,
+            include_fast_free_sources: choice
+          });
+          this.freeCatalog = null;
+          showToast(
+            choice
+              ? 'Free TV: All Open + FAST sources enabled'
+              : 'Free TV: Public / FTA broadcasters only'
+          );
+        }
+        this.proceedStartupTarget();
+      });
+      return;
+    }
+    this.proceedStartupTarget();
+  }
+
+  private proceedStartupTarget(): void {
+    var s = this.storage.getSettings();
     if (s.startup_mode === 'RESUME_CHANNEL' && s.last_channel_url && s.last_channel_title) {
       var backTarget: NavSection =
         this.storage.getEnabledPlaylists().length > 0 ? 'GUIDE' : 'FREE TV';
@@ -335,6 +359,7 @@ export class AppController {
       applyScreenMargins: () => this.applyScreenMargins(),
       invalidateCatalogCaches: () => {
         this.liveCatalog = null;
+        this.freeCatalog = null;
         this.epgCache = {};
         invalidateVodRuntimeCaches();
       },

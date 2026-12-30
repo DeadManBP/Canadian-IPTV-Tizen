@@ -14,31 +14,31 @@ export const FREE_SOURCES: Array<{
 }> = [
   {
     id: 'freetv_ca',
-    label: '🇨🇦 Canada (Free-TV)',
+    label: '🇨🇦 Canada (Free-TV & Public)',
     url: 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8',
     tag: 'canada'
   },
   {
     id: 'iptvorg_ca',
-    label: '🇨🇦 Canada (iptv-org)',
+    label: '🇨🇦 Canada (Public iptv-org)',
     url: 'https://iptv-org.github.io/iptv/countries/ca.m3u',
     tag: ''
   },
   {
     id: 'iptvorg_us',
-    label: '🇺🇸 USA (iptv-org)',
+    label: '🇺🇸 USA (Public iptv-org)',
     url: 'https://iptv-org.github.io/iptv/countries/us.m3u',
     tag: ''
   },
   {
     id: 'iptvorg_uk',
-    label: '🇬🇧 UK (iptv-org)',
+    label: '🇬🇧 UK (Public iptv-org)',
     url: 'https://iptv-org.github.io/iptv/countries/uk.m3u',
     tag: ''
   },
   {
     id: 'iptvorg_au',
-    label: '🇦🇺 Australia (iptv-org)',
+    label: '🇦🇺 Australia (Public iptv-org)',
     url: 'https://iptv-org.github.io/iptv/countries/au.m3u',
     tag: ''
   },
@@ -46,6 +46,74 @@ export const FREE_SOURCES: Array<{
     id: 'iptvorg_eng',
     label: '🌐 English Worldwide',
     url: 'https://iptv-org.github.io/iptv/languages/eng.m3u',
+    tag: ''
+  }
+];
+
+export const FAST_FREE_SOURCES: Array<{
+  id: string;
+  label: string;
+  url: string;
+  tag: string;
+}> = [
+  {
+    id: 'fast_pluto_ca',
+    label: '🇨🇦 Pluto TV (Canada)',
+    url: 'https://iptv-org.github.io/iptv/sources/ca_pluto.m3u',
+    tag: ''
+  },
+  {
+    id: 'fast_pluto_us',
+    label: '🇺🇸 Pluto TV (USA)',
+    url: 'https://iptv-org.github.io/iptv/sources/us_pluto.m3u',
+    tag: ''
+  },
+  {
+    id: 'fast_pluto_uk',
+    label: '🇬🇧 Pluto TV (UK)',
+    url: 'https://iptv-org.github.io/iptv/sources/uk_pluto.m3u',
+    tag: ''
+  },
+  {
+    id: 'fast_samsung_ca',
+    label: '🇨🇦 Samsung TV Plus (Canada)',
+    url: 'https://iptv-org.github.io/iptv/sources/ca_samsung.m3u',
+    tag: ''
+  },
+  {
+    id: 'fast_samsung_us',
+    label: '🇺🇸 Samsung TV Plus (USA)',
+    url: 'https://iptv-org.github.io/iptv/sources/us_samsung.m3u',
+    tag: ''
+  },
+  {
+    id: 'fast_samsung_uk',
+    label: '🇬🇧 Samsung TV Plus (UK)',
+    url: 'https://iptv-org.github.io/iptv/sources/uk_samsung.m3u',
+    tag: ''
+  },
+  {
+    id: 'fast_samsung_au',
+    label: '🇦🇺 Samsung TV Plus (Australia)',
+    url: 'https://iptv-org.github.io/iptv/sources/au_samsung.m3u',
+    tag: ''
+  },
+  {
+    id: 'fast_plex_us',
+    label: '🇺🇸 Plex Live TV (USA)',
+    url: 'https://iptv-org.github.io/iptv/sources/us_plex.m3u',
+    tag: ''
+  },
+  {
+    id: 'fast_roku_us',
+    label: '🇺🇸 Roku Channel (USA)',
+    url: 'https://iptv-org.github.io/iptv/sources/us_roku.m3u',
+    tag: ''
+  },
+  {
+    id: 'fast_xumo_us',
+    label: '🇺🇸 Xumo (USA)',
+    url: 'https://iptv-org.github.io/iptv/sources/us_xumo.m3u',
     tag: ''
   }
 ];
@@ -142,6 +210,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   strip_group_prefixes: false,
   show_player_clock_date: true,
   auto_check_updates: true,
+  include_fast_free_sources: false,
+  free_streams_notice_accepted: false,
   parental_enabled: false,
   parental_lock_startup: false,
   parental_lock_settings: false,

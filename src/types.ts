@@ -77,6 +77,8 @@ export interface AppSettings {
   strip_group_prefixes: boolean;
   show_player_clock_date: boolean;
   auto_check_updates: boolean;
+  include_fast_free_sources?: boolean;
+  free_streams_notice_accepted?: boolean;
   parental_enabled: boolean;
   parental_lock_startup: boolean;
   parental_lock_settings: boolean;
@@ -212,6 +214,7 @@ export interface FreeTvCatalog {
   catMembership: Record<string, string[]>;
   catCounts: Record<string, number>;
   reachedSources: number;
+  includeFast?: boolean;
   savedAt: number;
 }
 
