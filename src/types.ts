@@ -88,6 +88,8 @@ export interface AppSettings {
   movies_selected_cat?: string;
   series_selected_cat?: string;
   free_selected_category?: string;
+  free_selected_language?: string;
+  free_submenu_parent?: string;
   last_section?: string;
   last_channel_title?: string;
   last_channel_url?: string;
@@ -215,6 +217,8 @@ export interface FreeTvCatalog {
   catCounts: Record<string, number>;
   reachedSources: number;
   includeFast?: boolean;
+  channelLangs?: Record<string, string[]>;
+  catLangCounts?: Record<string, Array<{ lang: string; count: number }>>;
   savedAt: number;
 }
 

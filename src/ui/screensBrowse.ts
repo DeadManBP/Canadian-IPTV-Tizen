@@ -1867,6 +1867,7 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
   host.contentEl.innerHTML = '';
   host.contentEl.appendChild(workspace);
 
+  var catHeaderTitle = catPane.querySelector('.cat-header-title') as HTMLElement | null;
   var catListEl = document.getElementById('free-cat-list')!;
   var fbTitle = document.getElementById('fb-title')!;
   var fbSource = document.getElementById('fb-source')!;
@@ -1876,7 +1877,42 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
   var fbHideBtn = document.getElementById('fb-hide-inactive')!;
 
   var FAV_CAT = '__FAV__';
-  var selectedCat = host.storage.getSettings().free_selected_category || 'iptvorg_ca';
+  var BACK_CAT = '__BACK_COUNTRIES__';
+  var LANG_ALL_CAT = '__LANG_ALL__';
+  var LANG_PREFIX = '__LANG__:';
+  var isDrillableCountryCat = (cid: string): boolean => {
+    if (!cid || cid === FAV_CAT || cid === 'iptvorg_eng' || cid.indexOf('genre_') === 0) return false;
+    var langList = data.catLangCounts ? data.catLangCounts[cid] : null;
+    return !!(langList && langList.length > 1);
+  };
+  var freeInitSettings = host.storage.getSettings();
+  var selectedCat = freeInitSettings.free_selected_category || 'iptvorg_ca';
+  var catValid = selectedCat === FAV_CAT || selectedCat === '';
+  if (!catValid) {
+    for (var cv = 0; cv < data.categories.length; cv++) {
+      if (data.categories[cv].id === selectedCat) {
+        catValid = true;
+        break;
+      }
+    }
+  }
+  if (!catValid) selectedCat = 'iptvorg_ca';
+  var submenuParent = freeInitSettings.free_submenu_parent || '';
+  var selectedLang = freeInitSettings.free_selected_language || '';
+  if (!submenuParent || submenuParent !== selectedCat || !isDrillableCountryCat(submenuParent)) {
+    submenuParent = '';
+    selectedLang = '';
+  } else if (selectedLang && data.catLangCounts && data.catLangCounts[submenuParent]) {
+    var langFound = false;
+    var pLangs = data.catLangCounts[submenuParent];
+    for (var lf = 0; lf < pLangs.length; lf++) {
+      if (pLangs[lf].lang === selectedLang) {
+        langFound = true;
+        break;
+      }
+    }
+    if (!langFound) selectedLang = '';
+  }
   var hideInactive = true;
   var filtered: ChannelItem[] = [];
   var vList: VirtualList<ChannelItem> | null = null;
@@ -1952,34 +1988,121 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
     }
   };
 
-  var renderCategories = () => {
-    var favCnt = 0;
-    for (var i = 0; i < data.channels.length; i++) {
-      if (host.storage.isFavourite(data.channels[i].name)) favCnt++;
+  var renderCategories = (focusEntryId?: string) => {
+    var entries: Array<{ id: string; name: string; count: number; drill?: boolean; isBack?: boolean }> = [];
+    if (!submenuParent) {
+      if (catHeaderTitle) catHeaderTitle.textContent = 'FREE TV';
+      var favCnt = 0;
+      for (var i = 0; i < data.channels.length; i++) {
+        if (host.storage.isFavourite(data.channels[i].name)) favCnt++;
+      }
+      entries.push({ id: FAV_CAT, name: '★  Favourites', count: favCnt });
+      entries.push({ id: '', name: 'All Free Channels', count: data.channels.length });
+      for (var ci = 0; ci < data.categories.length; ci++) {
+        var cat = data.categories[ci];
+        entries.push({
+          id: cat.id,
+          name: cat.name,
+          count: data.catCounts[cat.id] || 0,
+          drill: isDrillableCountryCat(cat.id)
+        });
+      }
+    } else {
+      var parentName = 'Country';
+      for (var pi = 0; pi < data.categories.length; pi++) {
+        if (data.categories[pi].id === submenuParent) {
+          parentName = data.categories[pi].name;
+          break;
+        }
+      }
+      if (catHeaderTitle) catHeaderTitle.textContent = parentName.toUpperCase();
+      entries.push({ id: BACK_CAT, name: '←  Back to Countries', count: -1, isBack: true });
+      entries.push({ id: LANG_ALL_CAT, name: 'All Languages', count: data.catCounts[submenuParent] || 0 });
+      var langItems = (data.catLangCounts && data.catLangCounts[submenuParent]) || [];
+      for (var li = 0; li < langItems.length; li++) {
+        entries.push({
+          id: LANG_PREFIX + langItems[li].lang,
+          name: langItems[li].lang,
+          count: langItems[li].count
+        });
+      }
     }
-    var entries: Array<{ id: string; name: string; count: number }> = [
-      { id: FAV_CAT, name: '★  Favourites', count: favCnt },
-      { id: '', name: 'All Free Channels', count: data.channels.length }
-    ];
-    for (var ci = 0; ci < data.categories.length; ci++) {
-      var cat = data.categories[ci];
-      entries.push({ id: cat.id, name: cat.name, count: data.catCounts[cat.id] || 0 });
-    }
+
     catListEl.innerHTML = '';
+    var focusTargetEl: HTMLElement | null = null;
     for (var ei = 0; ei < entries.length; ei++) {
-      ((entry: { id: string; name: string; count: number }, idx: number) => {
+      ((entry: (typeof entries)[0], idx: number) => {
+        var isActive = false;
+        if (!entry.isBack) {
+          if (submenuParent) {
+            isActive = entry.id === LANG_ALL_CAT ? !selectedLang : entry.id === LANG_PREFIX + selectedLang;
+          } else {
+            isActive = entry.id === selectedCat;
+          }
+        }
         var btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'cat-row' + (entry.id === selectedCat ? ' active' : '');
+        btn.className = 'cat-row' + (isActive ? ' active' : '');
+        if (entry.isBack) {
+          btn.setAttribute('data-free-submenu-back', '1');
+        }
+        var countText = entry.count < 0 ? '' : (entry.drill ? '› ' : '') + entry.count;
         btn.innerHTML =
-          '<span class="cat-row-label">' +
+          '<span class="cat-row-label"' +
+          (entry.isBack ? ' style="color:#f5f7fa;font-weight:700;"' : '') +
+          '>' +
           escapeHtml(entry.name) +
           '</span><span class="cat-row-count">' +
-          entry.count +
+          escapeHtml(countText) +
           '</span>';
+        if (focusEntryId !== undefined && entry.id === focusEntryId) {
+          focusTargetEl = btn;
+        }
         btn.addEventListener('click', () => {
-          selectedCat = entry.id;
-          host.storage.updateSettings({ free_selected_category: entry.id });
+          if (!submenuParent) {
+            if (entry.drill) {
+              submenuParent = entry.id;
+              selectedCat = entry.id;
+              selectedLang = '';
+              host.storage.updateSettings({
+                free_selected_category: selectedCat,
+                free_selected_language: '',
+                free_submenu_parent: submenuParent
+              });
+              renderCategories(LANG_ALL_CAT);
+              applyFilter(false);
+              queueCategoryHealth(40);
+              return;
+            }
+            submenuParent = '';
+            selectedCat = entry.id;
+            selectedLang = '';
+            host.storage.updateSettings({
+              free_selected_category: selectedCat,
+              free_selected_language: '',
+              free_submenu_parent: ''
+            });
+            renderCategories();
+            applyFilter(true);
+            queueCategoryHealth(40);
+            return;
+          }
+          if (entry.isBack) {
+            var prevParent = submenuParent;
+            submenuParent = '';
+            selectedLang = '';
+            host.storage.updateSettings({
+              free_selected_category: selectedCat,
+              free_selected_language: '',
+              free_submenu_parent: ''
+            });
+            renderCategories(prevParent);
+            applyFilter(false);
+            queueCategoryHealth(40);
+            return;
+          }
+          selectedLang = entry.id === LANG_ALL_CAT ? '' : entry.id.slice(LANG_PREFIX.length);
+          host.storage.updateSettings({ free_selected_language: selectedLang });
           renderCategories();
           applyFilter(true);
           queueCategoryHealth(40);
@@ -2018,6 +2141,10 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
         });
         catListEl.appendChild(btn);
       })(entries[ei], ei);
+    }
+    if (focusTargetEl) {
+      focusElement(focusTargetEl);
+      (focusTargetEl as HTMLElement).scrollIntoView({ block: 'nearest' });
     }
   };
 
@@ -2112,6 +2239,14 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
       else {
         var mem = data.catMembership[ch.url];
         match = ch.primaryCatId === selectedCat || (mem ? mem.indexOf(selectedCat) !== -1 : false);
+        if (match && selectedLang) {
+          var langs = data.channelLangs ? data.channelLangs[ch.url] : null;
+          if (!langs || langs.length === 0) {
+            match = selectedLang === 'Other / Unspecified';
+          } else {
+            match = langs.indexOf(selectedLang) !== -1;
+          }
+        }
       }
       if (!match) continue;
       var h = host.streamHealth[ch.url];
@@ -2154,6 +2289,7 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
       ' live • ' +
       offline +
       (hideInactive ? ' offline hidden' : ' offline') +
+      (selectedLang ? ' • ' + selectedLang : '') +
       ' • ' +
       (host.storage.getSettings().include_fast_free_sources ? 'Open + FAST' : 'Public/FTA Only');
 
