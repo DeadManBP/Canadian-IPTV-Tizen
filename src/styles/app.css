@@ -1252,9 +1252,125 @@ body.player-active #av-player {
   cursor: pointer;
 }
 
+.hud-pill.active {
+  background: #48161c;
+  border-color: #dc303a;
+}
+
 .hud-pill:focus {
   background: #dc303a;
   border-color: #f5f7fa;
+}
+
+/* OpenSubtitles v3 HTML Cue Overlay */
+.player-subtitles {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  bottom: 72px;
+  text-align: center;
+  pointer-events: none;
+  z-index: 25;
+}
+
+.player-subtitles.overlay-open {
+  bottom: 245px;
+}
+
+.player-subtitles-line {
+  display: inline-block;
+  max-width: 92%;
+  line-height: 1.32;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  border-radius: 8px;
+  padding: 6px 14px;
+}
+
+.player-subtitles-line.sub-style-outline {
+  color: #ffffff;
+  font-weight: 700;
+  background: transparent;
+  text-shadow:
+    -2px -2px 0 #000,
+     2px -2px 0 #000,
+    -2px  2px 0 #000,
+     2px  2px 0 #000,
+     0px  3px 6px rgba(0, 0, 0, 0.95);
+}
+
+.player-subtitles-line.sub-style-box {
+  color: #ffffff;
+  font-weight: 600;
+  background: rgba(10, 12, 16, 0.82);
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);
+}
+
+.player-subtitles-line.sub-style-yellow {
+  color: #ffe066;
+  font-weight: 700;
+  background: rgba(0, 0, 0, 0.45);
+  text-shadow:
+    -2px -2px 0 #000,
+     2px -2px 0 #000,
+    -2px  2px 0 #000,
+     2px  2px 0 #000;
+}
+
+.os-summary {
+  font-size: 16px;
+  color: #9da7b5;
+  margin-bottom: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.os-summary.matched {
+  color: #38c172;
+  font-weight: 700;
+}
+
+.os-toolbar {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.os-toolbar > * {
+  margin-right: 10px;
+  margin-bottom: 8px;
+}
+
+.os-status {
+  padding: 16px;
+  border-radius: 10px;
+  background: #13171e;
+  border: 1px solid #222934;
+  color: #f5f7fa;
+  font-size: 18px;
+}
+
+.os-list {
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.os-form-row {
+  display: flex;
+  flex-direction: row;
+  margin-top: 12px;
+}
+
+.os-form-col {
+  flex: 1;
+  min-width: 0;
+  margin-right: 12px;
+}
+
+.os-form-col:last-child {
+  margin-right: 0;
 }
 
 /* Modal & Dialog Overlay */
@@ -1625,6 +1741,19 @@ body.player-active #av-player {
   .hud-pill {
     padding: 8px 13px;
     font-size: 14px;
+  }
+  .player-subtitles-line {
+    padding: 4px 10px;
+  }
+  .os-summary {
+    font-size: 13px;
+  }
+  .os-status {
+    font-size: 15px;
+    padding: 12px;
+  }
+  .os-list {
+    max-height: 250px;
   }
   .modal-card {
     width: 680px;

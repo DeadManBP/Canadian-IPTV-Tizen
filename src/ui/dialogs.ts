@@ -33,6 +33,24 @@ export function hasActiveModal(): boolean {
   return modalStack > 0;
 }
 
+export function openCustomModal<T>(
+  icon: string,
+  title: string,
+  buildBody: (bodyEl: HTMLElement, close: (val: T | null) => void) => void,
+  buttons: Array<{ label: string; primary?: boolean; value: T | null }>,
+  onKeyOverride?: (e: KeyboardEvent, close: (val: T | null) => void) => boolean
+): Promise<T | null> {
+  return openModalShell(
+    icon,
+    title,
+    (body, closeRaw) => buildBody(body, closeRaw as (v: T | null) => void),
+    buttons.map((b) => ({ label: b.label, primary: b.primary, value: b.value as unknown })),
+    onKeyOverride
+      ? (e, closeRaw) => onKeyOverride(e, closeRaw as (v: T | null) => void)
+      : undefined
+  ).then((v) => (v === null || v === undefined ? null : (v as T)));
+}
+
 function openModalShell(
   icon: string,
   title: string,
