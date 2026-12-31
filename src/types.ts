@@ -14,6 +14,7 @@ export type PlayerBackTarget = NavSection | 'SERIES_DETAIL';
 export type PlaylistType = 'xtream' | 'm3u';
 export type OutputFormat = 'ts' | 'm3u8';
 export type StartupMode = 'HOME' | 'LAST_SECTION' | 'RESUME_CHANNEL';
+export type SubtitleStyleMode = 0 | 1 | 2;
 export type VodSortMode =
   | 'latest_releases'
   | 'recently_added'
@@ -77,6 +78,9 @@ export interface AppSettings {
   strip_group_prefixes: boolean;
   show_player_clock_date: boolean;
   auto_check_updates: boolean;
+  sub_pref_lang?: string;
+  sub_text_sp?: number;
+  sub_style_mode?: SubtitleStyleMode;
   include_fast_free_sources?: boolean;
   free_streams_notice_accepted?: boolean;
   parental_enabled: boolean;
@@ -140,6 +144,7 @@ export interface VodItem {
   rating: string;
   order: string;
   genre: string;
+  imdbId?: string;
 }
 
 export interface VodSortEntry {

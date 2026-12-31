@@ -32,6 +32,7 @@ import {
 import { AppStorage } from '../store/storage';
 import { httpGetJson, httpGetText } from './http';
 import { parseM3uContent } from './m3u';
+import { extractYearFromString, normalizeImdbId, registerVodSubtitleHints } from './opensubtitles';
 
 const LIVE_CACHE_KEY = 'provider_live_catalog_v2';
 const VOD_SCHEMA_VERSION = 2;
@@ -448,21 +449,35 @@ export async function fetchXtreamVodCatalog(
       var addedRaw = series
         ? String(row.last_modified || row.added || '')
         : String(row.added || row.last_modified || '');
+      var itemUrl = series ? id : moviePrefix + id + '.' + ext;
+      var relStr = relRaw ? String(relRaw) : '';
+      var imdbStr = normalizeImdbId(String(row.imdb_id || row.imdb || row.tmdb || ''));
+      if (!series) {
+        var yr = extractYearFromString(relStr || String(row.name || ''));
+        if (yr || imdbStr) {
+          registerVodSubtitleHints(itemUrl, {
+            yearHint: yr ? String(yr) : '',
+            imdbHint: imdbStr,
+            isSeries: false
+          });
+        }
+      }
       items.push({
         id: id,
         name: String(row.name || (series ? 'Unnamed series' : 'Unnamed movie')),
         category: String(row.category_id || ''),
-        url: series ? id : moviePrefix + id + '.' + ext,
+        url: itemUrl,
         logo: String((series ? row.cover : row.stream_icon) || row.movie_image || row.cover || ''),
         extension: ext,
         added: addedRaw,
-        releaseDate: relRaw ? String(relRaw) : '',
+        releaseDate: relStr,
         rating: normalizeRating10(
           String(row.rating || ''),
           String(row.rating_5based || '')
         ),
         order: row.num ? String(row.num) : String(idx + 1),
-        genre: row.genre ? String(row.genre) : ''
+        genre: row.genre ? String(row.genre) : '',
+        imdbId: imdbStr || undefined
       });
     }
   }
@@ -679,6 +694,11 @@ async function buildM3uVodCatalog(
           plot: grpName,
           thumb: ent.logo || ''
         });
+        var m3uShowYr = extractYearFromString(epMatch.seriesName);
+        registerVodSubtitleHints(ent.url, {
+          yearHint: m3uShowYr ? String(m3uShowYr) : '',
+          isSeries: true
+        });
       } else if (!series && !epMatch && isM3uMovieEntry(ent.group, ent.url)) {
         if (!catSeen[catId]) {
           catSeen[catId] = true;
@@ -686,6 +706,10 @@ async function buildM3uVodCatalog(
         }
         seq++;
         var mvExtMatch = ent.url.match(/\.([a-z0-9]{2,5})(?:\?.*)?$/i);
+        var m3uMovieYr = extractYearFromString(ent.name);
+        if (m3uMovieYr) {
+          registerVodSubtitleHints(ent.url, { yearHint: String(m3uMovieYr), isSeries: false });
+        }
         items.push({
           id: 'm3u_movie:' + seq,
           name: ent.name,
@@ -754,6 +778,22 @@ async function buildM3uVodCatalog(
   };
 }
 
+function registerVodCatalogHints(items: VodItem[], series: boolean): void {
+  if (series) return;
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    if (!it.url) continue;
+    var yr = extractYearFromString(it.releaseDate || it.name);
+    if (yr || it.imdbId) {
+      registerVodSubtitleHints(it.url, {
+        yearHint: yr ? String(yr) : '',
+        imdbHint: it.imdbId || '',
+        isSeries: false
+      });
+    }
+  }
+}
+
 export async function fetchCombinedVodCatalog(
   storage: AppStorage,
   series: boolean,
@@ -766,11 +806,18 @@ export async function fetchCombinedVodCatalog(
   }
   var m3uCat = await buildM3uVodCatalog(storage, series, forceRefresh);
 
-  if (xtreamCat && m3uCat.items.length === 0) return xtreamCat;
-  if (!xtreamCat) return m3uCat;
+  if (xtreamCat && m3uCat.items.length === 0) {
+    registerVodCatalogHints(xtreamCat.items, series);
+    return xtreamCat;
+  }
+  if (!xtreamCat) {
+    registerVodCatalogHints(m3uCat.items, series);
+    return m3uCat;
+  }
 
   var cats = xtreamCat.categories.concat(m3uCat.categories);
   var combined = xtreamCat.items.concat(m3uCat.items);
+  registerVodCatalogHints(combined, series);
   return {
     categories: cats,
     items: combined,
@@ -813,6 +860,9 @@ export async function fetchSeriesDetail(
   }>(server + '/player_api.php' + creds + '&action=get_series_info&series_id=' + encodeURIComponent(seriesId), 20000);
 
   var info = raw && raw.info ? raw.info : {};
+  var seriesImdbHint = normalizeImdbId(String(info.imdb_id || info.imdb || ''));
+  var seriesYr = extractYearFromString(String(info.releaseDate || info.release_date || info.name || fallbackName));
+  var seriesYrHint = seriesYr ? String(seriesYr) : '';
   var seasonNameMap: Record<string, string> = {};
   if (raw && Array.isArray(raw.seasons)) {
     for (var s = 0; s < raw.seasons.length; s++) {
@@ -868,6 +918,11 @@ export async function fetchSeriesDetail(
           '.' +
           ext
         : directUrl;
+      registerVodSubtitleHints(epUrl, {
+        yearHint: seriesYrHint,
+        imdbHint: seriesImdbHint,
+        isSeries: true
+      });
       eps.push({
         id: eid || 'direct_' + ei,
         episodeNum: epNumVal,

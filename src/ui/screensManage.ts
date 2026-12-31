@@ -1,4 +1,10 @@
 import { httpGetText } from '../api/http';
+import {
+  getLanguageLabel,
+  SUB_LANG_OPTIONS,
+  SUB_SIZE_VALUES,
+  SUB_STYLE_LABELS
+} from '../api/opensubtitles';
 import { checkGitHubUpdate } from '../api/updater';
 import { verifyXtreamAccount } from '../api/xtream';
 import { REFRESH_LABELS } from '../store/constants';
@@ -9,7 +15,8 @@ import {
   OutputFormat,
   PlaylistSource,
   PlaylistType,
-  StartupMode
+  StartupMode,
+  SubtitleStyleMode
 } from '../types';
 import {
   showConfirm,
@@ -718,6 +725,69 @@ function drawSettingsList(host: ManageHost): void {
       onSelect: () => {
         host.storage.updateSettings({ default_compat_decoder: !s.default_compat_decoder });
         drawSettingsList(host);
+      }
+    },
+    {
+      title: 'Preferred Subtitle Language',
+      sub: 'Filter OpenSubtitles v3 search results (zero-login)',
+      badge: getLanguageLabel(s.sub_pref_lang || 'eng'),
+      onSelect: () => {
+        var curLang = (s.sub_pref_lang || 'eng').toLowerCase();
+        showMenu(
+          '🌐',
+          'Preferred Subtitle Language',
+          SUB_LANG_OPTIONS.map((o) => ({
+            label: o.label,
+            checked: o.code === curLang
+          }))
+        ).then((idx) => {
+          if (idx !== null && SUB_LANG_OPTIONS[idx]) {
+            host.storage.updateSettings({ sub_pref_lang: SUB_LANG_OPTIONS[idx].code });
+            drawSettingsList(host);
+          }
+        });
+      }
+    },
+    {
+      title: 'Subtitle Text Size',
+      sub: 'Caption font size used for OpenSubtitles v3 overlays',
+      badge: (s.sub_text_sp || 24) + ' sp',
+      onSelect: () => {
+        var curSp = s.sub_text_sp || 24;
+        showMenu(
+          'Aa',
+          'Subtitle Text Size',
+          SUB_SIZE_VALUES.map((v) => ({
+            label: v + ' sp' + (v === 24 ? ' (Default)' : ''),
+            checked: v === curSp
+          }))
+        ).then((idx) => {
+          if (idx !== null && SUB_SIZE_VALUES[idx]) {
+            host.storage.updateSettings({ sub_text_sp: SUB_SIZE_VALUES[idx] });
+            drawSettingsList(host);
+          }
+        });
+      }
+    },
+    {
+      title: 'Subtitle Appearance Style',
+      sub: 'Outline, dark background box, or yellow cinema captions',
+      badge: SUB_STYLE_LABELS[Math.max(0, Math.min(2, s.sub_style_mode || 0))],
+      onSelect: () => {
+        var curStyle = Math.max(0, Math.min(2, s.sub_style_mode || 0));
+        showMenu(
+          '🎨',
+          'Subtitle Appearance Style',
+          SUB_STYLE_LABELS.map((lbl, idx) => ({
+            label: lbl,
+            checked: idx === curStyle
+          }))
+        ).then((idx) => {
+          if (idx === 0 || idx === 1 || idx === 2) {
+            host.storage.updateSettings({ sub_style_mode: idx as SubtitleStyleMode });
+            drawSettingsList(host);
+          }
+        });
       }
     },
     {

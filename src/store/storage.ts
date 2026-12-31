@@ -352,6 +352,9 @@ export class AppStorage {
         strip_group_prefixes: this.settings.strip_group_prefixes,
         show_player_clock_date: this.settings.show_player_clock_date,
         auto_check_updates: this.settings.auto_check_updates,
+        sub_pref_lang: this.settings.sub_pref_lang || 'eng',
+        sub_text_sp: this.settings.sub_text_sp || 24,
+        sub_style_mode: this.settings.sub_style_mode || 0,
         include_fast_free_sources: this.settings.include_fast_free_sources,
         free_streams_notice_accepted: this.settings.free_streams_notice_accepted,
         parental_enabled: this.settings.parental_enabled,
@@ -395,6 +398,11 @@ export class AppStorage {
       if (typeof s.strip_group_prefixes === 'boolean') next.strip_group_prefixes = s.strip_group_prefixes;
       if (typeof s.show_player_clock_date === 'boolean') next.show_player_clock_date = s.show_player_clock_date;
       if (typeof s.auto_check_updates === 'boolean') next.auto_check_updates = s.auto_check_updates;
+      if (typeof s.sub_pref_lang === 'string' && s.sub_pref_lang) next.sub_pref_lang = s.sub_pref_lang;
+      if (typeof s.sub_text_sp === 'number') next.sub_text_sp = Math.max(14, Math.min(44, s.sub_text_sp));
+      if (s.sub_style_mode === 0 || s.sub_style_mode === 1 || s.sub_style_mode === 2) {
+        next.sub_style_mode = s.sub_style_mode;
+      }
       if (typeof s.include_fast_free_sources === 'boolean') {
         next.include_fast_free_sources = s.include_fast_free_sources;
       }
