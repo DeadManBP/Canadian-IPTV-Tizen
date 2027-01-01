@@ -323,6 +323,16 @@ export class AppStorage {
     writeJsonLocal('hidden_groups', this.hiddenGroups);
   }
 
+  public getFavSortMode(): 'category' | 'az' | 'za' {
+    var mode = this.settings.fav_sort_mode;
+    if (mode === 'category' || mode === 'az' || mode === 'za') return mode;
+    return this.settings.sort_descending ? 'za' : 'az';
+  }
+
+  public setFavSortMode(mode: 'category' | 'az' | 'za'): void {
+    this.updateSettings({ fav_sort_mode: mode });
+  }
+
   public getVodSortMode(series: boolean): VodSortMode {
     var mode = series ? this.settings.series_sort_mode : this.settings.movies_sort_mode;
     if (mode) return mode;
@@ -342,6 +352,7 @@ export class AppStorage {
       settings: {
         catalog_refresh_choice: this.settings.catalog_refresh_choice,
         sort_descending: this.settings.sort_descending,
+        fav_sort_mode: this.getFavSortMode(),
         startup_mode: this.settings.startup_mode,
         screen_margin_dp: this.settings.screen_margin_dp,
         live_output_format: this.settings.live_output_format,
@@ -384,6 +395,9 @@ export class AppStorage {
         next.catalog_refresh_choice = String(s.catalog_refresh_choice);
       }
       if (typeof s.sort_descending === 'boolean') next.sort_descending = s.sort_descending;
+      if (s.fav_sort_mode === 'category' || s.fav_sort_mode === 'az' || s.fav_sort_mode === 'za') {
+        next.fav_sort_mode = s.fav_sort_mode;
+      }
       if (s.startup_mode === 'HOME' || s.startup_mode === 'LAST_SECTION' || s.startup_mode === 'RESUME_CHANNEL') {
         next.startup_mode = s.startup_mode as StartupMode;
       }

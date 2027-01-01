@@ -14,6 +14,7 @@ export type PlayerBackTarget = NavSection | 'SERIES_DETAIL';
 export type PlaylistType = 'xtream' | 'm3u';
 export type OutputFormat = 'ts' | 'm3u8';
 export type StartupMode = 'HOME' | 'LAST_SECTION' | 'RESUME_CHANNEL';
+export type FavSortMode = 'category' | 'az' | 'za';
 export type SubtitleStyleMode = 0 | 1 | 2;
 export type VodSortMode =
   | 'latest_releases'
@@ -68,6 +69,7 @@ export interface FavouriteMetaEntry {
 export interface AppSettings {
   catalog_refresh_choice: string;
   sort_descending: boolean;
+  fav_sort_mode?: FavSortMode;
   startup_mode: StartupMode;
   screen_margin_dp: number;
   live_output_format: OutputFormat;
