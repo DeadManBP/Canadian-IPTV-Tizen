@@ -3389,7 +3389,7 @@ interface FavRowItem extends ChannelItem {
 
 export function renderFavouritesScreen(host: BrowseHost): void {
   var favs = host.storage.getFavourites();
-  var desc = !!host.storage.getSettings().sort_descending;
+  var sortMode = host.storage.getFavSortMode();
   var items: FavRowItem[] = favs.map((f) => {
     var meta = host.storage.getFavouriteMeta(f.name);
     var liveMatch = host.liveCatalog
@@ -3424,10 +3424,33 @@ export function renderFavouritesScreen(host: BrowseHost): void {
     };
   });
 
+  var favRank = (x: FavRowItem) => (x.isSeries ? 0 : x.isMovie ? 1 : 2);
   items.sort((a, b) => {
+    if (sortMode === 'category') {
+      var ra = favRank(a);
+      var rb = favRank(b);
+      if (ra !== rb) return ra - rb;
+      return compareNormalizedKeys(channelSortKey(a.name), channelSortKey(b.name));
+    }
     var cmp = compareNormalizedKeys(channelSortKey(a.name), channelSortKey(b.name));
-    return desc ? -cmp : cmp;
+    return sortMode === 'za' ? -cmp : cmp;
   });
+
+  var seriesCount = 0;
+  var movieCount = 0;
+  var liveCount = 0;
+  for (var ci = 0; ci < items.length; ci++) {
+    if (items[ci].isSeries) seriesCount++;
+    else if (items[ci].isMovie) movieCount++;
+    else liveCount++;
+  }
+  var countParts: string[] = [items.length + ' saved title' + (items.length === 1 ? '' : 's')];
+  if (seriesCount > 0) countParts.push(seriesCount + ' TV Show' + (seriesCount === 1 ? '' : 's'));
+  if (movieCount > 0) countParts.push(movieCount + ' Movie' + (movieCount === 1 ? '' : 's'));
+  if (liveCount > 0) countParts.push(liveCount + ' Live TV');
+
+  var sortLabel =
+    sortMode === 'category' ? '↕ Sort: Category' : sortMode === 'za' ? '↕ Sort: Z–A' : '↕ Sort: A–Z';
 
   var wrap = document.createElement('div');
   wrap.className = 'guide-content';
@@ -3440,9 +3463,9 @@ export function renderFavouritesScreen(host: BrowseHost): void {
     '<div class="page-subtitle">' +
     (items.length === 0
       ? 'Nothing saved yet. Hold OK or press → Options on any channel to save it.'
-      : items.length + ' saved titles') +
+      : escapeHtml(countParts.join(' • '))) +
     '</div></div><div class="guide-btn-row"><button type="button" class="tv-btn" id="fav-sort">' +
-    (desc ? '↕ Z–A' : '↕ A–Z') +
+    sortLabel +
     '</button></div>';
   wrap.appendChild(header);
 
@@ -3454,8 +3477,21 @@ export function renderFavouritesScreen(host: BrowseHost): void {
   host.contentEl.appendChild(wrap);
 
   document.getElementById('fav-sort')!.addEventListener('click', () => {
-    host.storage.updateSettings({ sort_descending: !host.storage.getSettings().sort_descending });
-    renderFavouritesScreen(host);
+    var modes: Array<{ key: 'category' | 'az' | 'za'; label: string }> = [
+      { key: 'category', label: '📂  By Category (TV Shows → Movies → Live TV)' },
+      { key: 'az', label: 'Title (A–Z)' },
+      { key: 'za', label: 'Title (Z–A)' }
+    ];
+    showMenu(
+      '↕',
+      'Sort My List',
+      modes.map((m) => ({ label: m.label, checked: m.key === sortMode }))
+    ).then((idx) => {
+      if (idx !== null && modes[idx]) {
+        host.storage.setFavSortMode(modes[idx].key);
+        renderFavouritesScreen(host);
+      }
+    });
   });
 
   if (items.length === 0) {
@@ -3579,7 +3615,7 @@ export function renderFavouritesScreen(host: BrowseHost): void {
 
       var colHealth = document.createElement('div');
       colHealth.className = 'col-health text-muted';
-      colHealth.textContent = ch.isSeries ? 'SEASONS ▸' : ch.isMovie ? '▶ MOVIE' : '';
+      colHealth.textContent = ch.isSeries ? '📺 TV SHOW' : ch.isMovie ? '🎬 MOVIE' : '📡 LIVE TV';
       el.appendChild(colHealth);
     },
     onSelect: (ch, idx) => openFavItem(ch, idx),
