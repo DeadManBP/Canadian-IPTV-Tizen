@@ -104,7 +104,7 @@ export function parseFreeTvMarkdown(mdText: string): ParsedM3uResult['entries'] 
     if (!streamMatch) continue;
     var logoMatch = raw.match(/<img[^>]+src="([^"]+)"/i);
 
-    if (nameCol) {
+    if (nameCol && !isWebPageStreamUrl(nameCol, streamMatch[1])) {
       out.push({
         name: nameCol,
         group: 'Canada • ' + currentSubGroup,
@@ -119,8 +119,19 @@ export function parseFreeTvMarkdown(mdText: string): ParsedM3uResult['entries'] 
   return out;
 }
 
-const FREE_CACHE_KEY = 'free_tv_catalog_v2';
+const FREE_CACHE_KEY = 'free_tv_catalog_v3';
 const FREE_TTL_MS = 2 * 3600 * 1000;
+
+function isWebPageStreamUrl(name: string, url: string): boolean {
+  if (name && name.indexOf('Ⓨ') !== -1) return true;
+  var low = (url || '').toLowerCase();
+  return (
+    low.indexOf('youtube.com/') !== -1 ||
+    low.indexOf('youtu.be/') !== -1 ||
+    low.indexOf('twitch.tv/') !== -1 ||
+    low.indexOf('dailymotion.com/') !== -1
+  );
+}
 
 function isTubiUrl(lowerUrl: string): boolean {
   return (
@@ -301,7 +312,7 @@ export async function loadFreeTvCatalog(
     langHint?: string
   ) => {
     var key = url.trim();
-    if (!key) return;
+    if (!key || isWebPageStreamUrl(name, key)) return;
     var fastInfo = classifyFastFreeStream(key, name, primaryCatId);
     if (fastInfo) {
       if (fastInfo.catId === 'BLOCKED_TUBI' || !includeFast) return;
