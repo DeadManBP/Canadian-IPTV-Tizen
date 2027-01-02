@@ -441,11 +441,11 @@ export function showFreeStreamsNoticeDialog(
 ): Promise<boolean | null> {
   var msg =
     'Canadian IPTV does not host, upload, or guarantee broadcast rights for any Free TV streams. ' +
-    'It only aggregates known open and free sources indexed by public community projects (Free-TV/IPTV and iptv-org).\n\n' +
-    '• Public / FTA Only: Direct public and free-to-air broadcasters only (e.g., CBC, CPAC, TVO, BBC, NHK, DW).\n' +
-    '• Community FAST Sources: Categorized Pluto TV, Samsung TV Plus, Plex, Roku & Xumo feeds by service and country. ' +
+    'It only aggregates known open and free US & Canada community sources (Free-TV/IPTV and iptv-org).\n\n' +
+    '• Public / FTA Only: Direct US & Canadian public broadcasters only (e.g., CBC, CPAC, TVO, Knowledge Network, PBS, NASA TV).\n' +
+    '• Community FAST Sources: Categorized US & Canadian Pluto TV, Samsung TV Plus, Plex, Roku & Xumo feeds by service and country. ' +
     'These rely on third-party redirects, may be geo-restricted, or can stop working under provider Terms of Use.\n' +
-    '• Excluded: Tubi TV is excluded because its streams use DRM/token protection.\n\n' +
+    '• Excluded: Tubi TV is excluded because its streams use DRM/token protection. Public-domain movies & shows live in Free VOD (Archive.org).\n\n' +
     (startupMode
       ? 'Choose which Free TV sources to load (you can change this anytime in Settings):'
       : 'Current mode: ' +

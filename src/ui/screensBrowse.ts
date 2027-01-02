@@ -1,3 +1,4 @@
+import { ArchiveVodItem, isArchiveMyListUrl, searchArchiveVod } from '../api/archive';
 import { probeStreamHealth } from '../api/http';
 import { loadFreeTvCatalog } from '../api/m3u';
 import {
@@ -10,6 +11,7 @@ import {
   hasVodSources,
   sortVodEntries
 } from '../api/xtream';
+import { openArchiveItemAndPlay } from './screensFreeVod';
 import { DEMO_CHANNELS, VOD_SORT_OPTIONS } from '../store/constants';
 import {
   channelInitials,
@@ -240,9 +242,15 @@ export function renderHomeScreen(host: BrowseHost): void {
     },
     {
       title: 'Free TV',
-      sub: 'Curated Canadian & international public channels + stream health check',
+      sub: 'Canada & US public channels & FAST feeds + stream health check',
       badge: 'BROWSE',
       onSelect: () => host.navigate('FREE TV')
+    },
+    {
+      title: 'Free VOD (Archive)',
+      sub: 'Public-domain movies, vintage TV & sci-fi classics from Archive.org',
+      badge: 'FREE VOD',
+      onSelect: () => host.navigate('FREE VOD')
     },
     {
       title: 'Movies',
@@ -383,7 +391,8 @@ function normalizeSearchScope(scope: string): string {
     scope === 'TV SHOWS' ||
     scope === 'MOVIES' ||
     scope === 'CHANNELS' ||
-    scope === 'FREE TV'
+    scope === 'FREE TV' ||
+    scope === 'FREE VOD'
   ) {
     return scope;
   }
@@ -393,7 +402,7 @@ function normalizeSearchScope(scope: string): string {
 export function renderSearchScreen(host: BrowseHost): void {
   var wrap = document.createElement('div');
   wrap.className = 'page-scroll';
-  var scopes = ['ALL', 'TV SHOWS', 'MOVIES', 'CHANNELS', 'FREE TV'];
+  var scopes = ['ALL', 'TV SHOWS', 'MOVIES', 'CHANNELS', 'FREE TV', 'FREE VOD'];
   var activeScope = normalizeSearchScope(savedSearchScope || 'ALL');
   var queryText = '';
   var searchSeq = 0;
@@ -593,13 +602,22 @@ export function renderSearchScreen(host: BrowseHost): void {
       );
     }
 
+    var archiveQueryItems: ArchiveVodItem[] = [];
+    if (scope === 'ALL' || scope === 'FREE VOD') {
+      tasks.push(
+        searchArchiveVod(host.storage, 'all', 'popular', qRaw, 0, scope === 'FREE VOD' ? 40 : 12, false)
+          .then((res) => { archiveQueryItems = res.items; })
+          .catch(() => {})
+      );
+    }
+
     if (tasks.length > 0) {
       await Promise.all(tasks);
     }
     if (seq !== searchSeq || !host.contentEl.contains(wrap)) return;
 
     interface SearchHit {
-      kind: 'LIVE' | 'FREE' | 'MOVIE' | 'SERIES';
+      kind: 'LIVE' | 'FREE' | 'MOVIE' | 'SERIES' | 'ARCHIVE';
       name: string;
       displayTitle?: string;
       sub: string;
@@ -614,6 +632,7 @@ export function renderSearchScreen(host: BrowseHost): void {
 
     var seriesHits: SearchHit[] = [];
     var movieHits: SearchHit[] = [];
+    var archiveHits: SearchHit[] = [];
     var channelHits: SearchHit[] = [];
     var programmeHits: SearchHit[] = [];
     var freeHits: SearchHit[] = [];
@@ -727,12 +746,33 @@ export function renderSearchScreen(host: BrowseHost): void {
       freeHits.sort((a, b) => b.score - a.score);
     }
 
+    if (archiveQueryItems.length > 0 && (scope === 'ALL' || scope === 'FREE VOD')) {
+      for (var ai = 0; ai < archiveQueryItems.length; ai++) {
+        var ar = archiveQueryItems[ai];
+        archiveHits.push({
+          kind: 'ARCHIVE',
+          name: ar.title,
+          displayTitle: ar.title + (ar.year && ar.title.indexOf(ar.year) === -1 ? ' (' + ar.year + ')' : ''),
+          sub:
+            'Internet Archive • ' +
+            (ar.collectionLabel || 'Public Domain') +
+            (ar.avgRating > 0 ? ' • ★ ' + ar.avgRating.toFixed(1) : ''),
+          badgeLabel: '▶ FREE VOD',
+          urlOrId: 'archive_item:' + ar.identifier,
+          logo: ar.posterUrl,
+          streamId: ar.year,
+          score: 100 - ai
+        });
+      }
+    }
+
     var totalSeries = seriesHits.length;
     var totalMovies = movieHits.length;
+    var totalArchive = archiveHits.length;
     var totalChannels = channelHits.length;
     var totalProgrammes = programmeHits.length;
     var totalFree = freeHits.length;
-    var totalMatches = totalSeries + totalMovies + totalChannels + totalProgrammes + totalFree;
+    var totalMatches = totalSeries + totalMovies + totalArchive + totalChannels + totalProgrammes + totalFree;
 
     var GROUP_PREVIEW_LIMIT = 6;
     var visibleCapFor = (groupKey: string) =>
@@ -768,6 +808,17 @@ export function renderSearchScreen(host: BrowseHost): void {
         totalCount: totalMovies,
         hits: movieHits.slice(0, mCap),
         nextHit: movieHits[mCap]
+      });
+    }
+    if (archiveHits.length > 0) {
+      var aCap = visibleCapFor('FREE_VOD');
+      groups.push({
+        key: 'FREE_VOD',
+        title: '🎞  Free VOD (Internet Archive)',
+        plainLabel: 'Free VOD titles',
+        totalCount: totalArchive,
+        hits: archiveHits.slice(0, aCap),
+        nextHit: archiveHits[aCap]
       });
     }
     if (channelHits.length > 0) {
@@ -810,7 +861,8 @@ export function renderSearchScreen(host: BrowseHost): void {
         'TV SHOWS': totalSeries,
         MOVIES: totalMovies,
         CHANNELS: totalChannels + totalProgrammes,
-        'FREE TV': totalFree
+        'FREE TV': totalFree,
+        'FREE VOD': totalArchive
       });
     } else {
       syncScopeCounts();
@@ -969,6 +1021,10 @@ export function renderSearchScreen(host: BrowseHost): void {
                 playVodWithResumeCheck(host, h.name, h.urlOrId, h.sub, 'SEARCH');
                 return;
               }
+              if (h.kind === 'ARCHIVE') {
+                openArchiveItemAndPlay(host, h.name, h.urlOrId, h.streamId || '', 'SEARCH');
+                return;
+              }
               host.playSession({
                 title: h.name,
                 url: h.urlOrId,
@@ -997,6 +1053,27 @@ export function renderSearchScreen(host: BrowseHost): void {
                     );
                     syncRowFavUi();
                     showToast(isFavSeries ? 'Removed from My List' : 'Added to My List ★');
+                  }
+                });
+                return;
+              }
+              if (h.kind === 'ARCHIVE') {
+                var isFavArch = host.storage.isFavourite(h.name);
+                showMenu('★', h.name, [
+                  { label: '▶  Play / Select Video Files' },
+                  { label: isFavArch ? '☆  Remove from My List' : '★  Add to My List' }
+                ]).then((choice) => {
+                  if (choice === 0) {
+                    openArchiveItemAndPlay(host, h.name, h.urlOrId, h.streamId || '', 'SEARCH');
+                  } else if (choice === 1) {
+                    host.storage.setFavourite(
+                      h.name,
+                      h.urlOrId,
+                      { logoUrl: h.logo, streamId: h.streamId || '', sourceLabel: 'Free VOD' },
+                      !isFavArch
+                    );
+                    syncRowFavUi();
+                    showToast(isFavArch ? 'Removed from My List' : 'Added to My List ★');
                   }
                 });
                 return;
@@ -1788,7 +1865,7 @@ export async function renderTvGuideScreen(host: BrowseHost, forceRefresh?: boole
 
 export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolean): Promise<void> {
   host.contentEl.innerHTML =
-    '<div class="page-scroll" id="free-tv-loading"><div class="page-heading">Free TV</div><div class="page-subtitle" style="margin-top:10px;">Loading public Canadian & international channels…</div></div>';
+    '<div class="page-scroll" id="free-tv-loading"><div class="page-heading">Free TV</div><div class="page-subtitle" style="margin-top:10px;">Loading US & Canadian public channels…</div></div>';
   var loadingSentinel = document.getElementById('free-tv-loading');
 
   var data: FreeTvCatalog;
@@ -1881,7 +1958,7 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
   var LANG_ALL_CAT = '__LANG_ALL__';
   var LANG_PREFIX = '__LANG__:';
   var isDrillableCountryCat = (cid: string): boolean => {
-    if (!cid || cid === FAV_CAT || cid === 'iptvorg_eng' || cid.indexOf('genre_') === 0) return false;
+    if (!cid || cid === FAV_CAT || cid.indexOf('genre_') === 0) return false;
     var langList = data.catLangCounts ? data.catLangCounts[cid] : null;
     return !!(langList && langList.length > 1);
   };
@@ -2422,7 +2499,7 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
   queueCategoryHealth(30);
 }
 
-function playVodWithResumeCheck(
+export function playVodWithResumeCheck(
   host: BrowseHost,
   title: string,
   url: string,
@@ -3384,6 +3461,7 @@ export async function openSeriesDetailScreen(
 interface FavRowItem extends ChannelItem {
   isSeries: boolean;
   isMovie: boolean;
+  isArchive: boolean;
   seriesId: string;
 }
 
@@ -3396,11 +3474,15 @@ export function renderFavouritesScreen(host: BrowseHost): void {
       ? host.liveCatalog.channels.find((c) => c.url === f.url || c.name === f.name)
       : undefined;
     var trimmedUrl = (f.url || '').trim();
+    var isArchiveFav = isArchiveMyListUrl(trimmedUrl, meta ? meta.sourceLabel : '');
     var isSeriesFav =
-      (meta && meta.sourceLabel === 'TV Show') ||
-      !/^https?:\/\//i.test(trimmedUrl) ||
-      trimmedUrl.indexOf('m3u_series:') === 0;
-    var isMovieFav = !isSeriesFav && ((meta && meta.sourceLabel === 'Movie') || /\/movie\//i.test(trimmedUrl));
+      !isArchiveFav &&
+      ((meta && meta.sourceLabel === 'TV Show') ||
+        !/^https?:\/\//i.test(trimmedUrl) ||
+        trimmedUrl.indexOf('m3u_series:') === 0);
+    var isMovieFav =
+      isArchiveFav ||
+      (!isSeriesFav && ((meta && meta.sourceLabel === 'Movie') || /\/movie\//i.test(trimmedUrl)));
     var seriesId = isSeriesFav ? (meta && meta.streamId) || trimmedUrl : '';
     return {
       name: f.name,
@@ -3410,7 +3492,9 @@ export function renderFavouritesScreen(host: BrowseHost): void {
       streamId: (meta && meta.streamId) || (liveMatch && liveMatch.streamId) || '',
       hasCatchup: !!(liveMatch && liveMatch.hasCatchup),
       epgChannelId: '',
-      sourceLabel: isSeriesFav
+      sourceLabel: isArchiveFav
+        ? ((meta && meta.streamId ? meta.streamId + ' • ' : '') + 'Free VOD (Internet Archive)')
+        : isSeriesFav
         ? 'TV Show • Seasons & Episodes'
         : isMovieFav
         ? 'Movie'
@@ -3420,6 +3504,7 @@ export function renderFavouritesScreen(host: BrowseHost): void {
       xtreamPass: liveMatch && liveMatch.xtreamPass,
       isSeries: isSeriesFav,
       isMovie: isMovieFav,
+      isArchive: isArchiveFav,
       seriesId: seriesId
     };
   });
@@ -3511,6 +3596,10 @@ export function renderFavouritesScreen(host: BrowseHost): void {
       openSeriesDetailScreen(host, ch.name, ch.seriesId || ch.url, false, 'FAVOURITES');
       return;
     }
+    if (ch.isArchive) {
+      openArchiveItemAndPlay(host, ch.name, ch.url, ch.streamId, 'FAVOURITES');
+      return;
+    }
     if (ch.isMovie) {
       playVodWithResumeCheck(host, ch.name, ch.url, ch.sourceLabel, 'FAVOURITES');
       return;
@@ -3541,6 +3630,20 @@ export function renderFavouritesScreen(host: BrowseHost): void {
         { label: '☆  Remove from My List' }
       ]).then((choice) => {
         if (choice === 0) openSeriesDetailScreen(host, ch.name, ch.seriesId || ch.url, false, 'FAVOURITES');
+        else if (choice === 1) {
+          host.storage.setFavourite(ch.name, ch.url, { logoUrl: '', streamId: '', sourceLabel: '' }, false);
+          renderFavouritesScreen(host);
+          showToast('Removed from My List');
+        }
+      });
+      return;
+    }
+    if (ch.isArchive) {
+      showMenu('★', ch.name, [
+        { label: '▶  Play / Select Video Files' },
+        { label: '☆  Remove from My List' }
+      ]).then((choice) => {
+        if (choice === 0) openArchiveItemAndPlay(host, ch.name, ch.url, ch.streamId, 'FAVOURITES');
         else if (choice === 1) {
           host.storage.setFavourite(ch.name, ch.url, { logoUrl: '', streamId: '', sourceLabel: '' }, false);
           renderFavouritesScreen(host);
@@ -3615,7 +3718,13 @@ export function renderFavouritesScreen(host: BrowseHost): void {
 
       var colHealth = document.createElement('div');
       colHealth.className = 'col-health text-muted';
-      colHealth.textContent = ch.isSeries ? '📺 TV SHOW' : ch.isMovie ? '🎬 MOVIE' : '📡 LIVE TV';
+      colHealth.textContent = ch.isSeries
+        ? '📺 TV SHOW'
+        : ch.isArchive
+        ? '🎞 FREE VOD'
+        : ch.isMovie
+        ? '🎬 MOVIE'
+        : '📡 LIVE TV';
       el.appendChild(colHealth);
     },
     onSelect: (ch, idx) => openFavItem(ch, idx),
