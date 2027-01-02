@@ -119,7 +119,7 @@ export function parseFreeTvMarkdown(mdText: string): ParsedM3uResult['entries'] 
   return out;
 }
 
-const FREE_CACHE_KEY = 'free_tv_catalog_v4';
+const FREE_CACHE_KEY = 'free_tv_catalog_v5';
 const FREE_TTL_MS = 2 * 3600 * 1000;
 
 function isWebPageStreamUrl(name: string, url: string): boolean {
@@ -138,6 +138,72 @@ function isTubiUrl(lowerUrl: string): boolean {
     lowerUrl.indexOf('tubi.io') !== -1 ||
     lowerUrl.indexOf('tubi.video') !== -1 ||
     lowerUrl.indexOf('tubitv.com') !== -1
+  );
+}
+
+function isClassicTvOrGameShowFreeChannel(
+  chName: string,
+  groupTitle: string,
+  sourceLabel: string
+): boolean {
+  var gLow = (groupTitle || '').toLowerCase();
+  if (gLow.indexOf('music') !== -1) return false;
+  var hay = ((chName || '') + ' ' + (groupTitle || '') + ' ' + (sourceLabel || '')).toLowerCase();
+  if (
+    hay.indexOf('stingray') !== -1 ||
+    hay.indexOf('vevo') !== -1 ||
+    hay.indexOf('mtv classic') !== -1 ||
+    hay.indexOf('classic rock') !== -1 ||
+    hay.indexOf('classical') !== -1 ||
+    hay.indexOf('classica (') !== -1
+  ) {
+    return false;
+  }
+  return (
+    hay.indexOf('game show') !== -1 ||
+    hay.indexOf('price is right') !== -1 ||
+    hay.indexOf('barker era') !== -1 ||
+    hay.indexOf('jeopardy') !== -1 ||
+    hay.indexOf('wheel of fortune') !== -1 ||
+    hay.indexOf('family feud') !== -1 ||
+    hay.indexOf('sitcom') !== -1 ||
+    hay.indexOf('tv land') !== -1 ||
+    hay.indexOf('cheers') !== -1 ||
+    hay.indexOf('frasier') !== -1 ||
+    hay.indexOf('married with children') !== -1 ||
+    hay.indexOf('family ties') !== -1 ||
+    hay.indexOf("three's company") !== -1 ||
+    hay.indexOf('happy days') !== -1 ||
+    hay.indexOf('90210') !== -1 ||
+    hay.indexOf('degrassi') !== -1 ||
+    hay.indexOf('i love lucy') !== -1 ||
+    hay.indexOf('beverly hillbillies') !== -1 ||
+    hay.indexOf('andy griffith') !== -1 ||
+    hay.indexOf("hogan's heroes") !== -1 ||
+    hay.indexOf('love boat') !== -1 ||
+    hay.indexOf('matlock') !== -1 ||
+    hay.indexOf('perry mason') !== -1 ||
+    hay.indexOf('twilight zone') !== -1 ||
+    hay.indexOf('doctor who classic') !== -1 ||
+    hay.indexOf('midsomer murders') !== -1 ||
+    hay.indexOf('johnny carson') !== -1 ||
+    hay.indexOf('carol burnett') !== -1 ||
+    hay.indexOf('pbs retro') !== -1 ||
+    hay.indexOf('classic tv') !== -1 ||
+    hay.indexOf('retro action') !== -1 ||
+    hay.indexOf('retro crime') !== -1 ||
+    hay.indexOf('retro kid') !== -1 ||
+    hay.indexOf('90s kids') !== -1 ||
+    hay.indexOf("90's kids") !== -1 ||
+    hay.indexOf('90s throwback') !== -1 ||
+    hay.indexOf('80s rewind') !== -1 ||
+    hay.indexOf('70s cinema') !== -1 ||
+    hay.indexOf('bet classics') !== -1 ||
+    hay.indexOf('bet throwbacks') !== -1 ||
+    hay.indexOf('cinevault 80s') !== -1 ||
+    hay.indexOf('cinevault westerns') !== -1 ||
+    hay.indexOf('classic movie') !== -1 ||
+    hay.indexOf('classic cinema') !== -1
   );
 }
 
@@ -452,13 +518,16 @@ export async function loadFreeTvCatalog(
   for (var chIdx = 0; chIdx < channels.length; chIdx++) {
     var ch = channels[chIdx];
     var set = catMembership[ch.url];
-    if (catUrlToGenre[ch.url]) {
-      var genres = catUrlToGenre[ch.url];
-      for (var gi = 0; gi < genres.length; gi++) {
-        var genreId = 'genre_' + genres[gi];
+    var chGenres = catUrlToGenre[ch.url];
+    if (chGenres) {
+      for (var gi = 0; gi < chGenres.length; gi++) {
+        var genreId = 'genre_' + chGenres[gi];
         set.add(genreId);
-        genrePresent[genres[gi]] = true;
+        genrePresent[chGenres[gi]] = true;
       }
+    }
+    if (isClassicTvOrGameShowFreeChannel(ch.name, chGenres ? chGenres.join(' ') : '', ch.sourceLabel || '')) {
+      set.add('classic_tv_games');
     }
     var lSet = channelLangSets[ch.url];
     var effectiveLangs = lSet && lSet.size > 0 ? Array.from(lSet) : ['Other / Unspecified'];
@@ -516,6 +585,9 @@ export async function loadFreeTvCatalog(
         categories.push({ id: fCat.id, name: fCat.label });
       }
     }
+  }
+  if ((catCounts['classic_tv_games'] || 0) > 0) {
+    categories.push({ id: 'classic_tv_games', name: '📺  Classic TV & Game Shows' });
   }
 
   for (var oi = 0; oi < IPTV_ORG_CATEGORY_ORDER.length; oi++) {

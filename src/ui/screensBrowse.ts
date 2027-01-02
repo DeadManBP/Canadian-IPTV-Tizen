@@ -1958,7 +1958,7 @@ export async function renderFreeTvScreen(host: BrowseHost, forceRefresh?: boolea
   var LANG_ALL_CAT = '__LANG_ALL__';
   var LANG_PREFIX = '__LANG__:';
   var isDrillableCountryCat = (cid: string): boolean => {
-    if (!cid || cid === FAV_CAT || cid.indexOf('genre_') === 0) return false;
+    if (!cid || cid === FAV_CAT || cid === 'classic_tv_games' || cid.indexOf('genre_') === 0) return false;
     var langList = data.catLangCounts ? data.catLangCounts[cid] : null;
     return !!(langList && langList.length > 1);
   };
