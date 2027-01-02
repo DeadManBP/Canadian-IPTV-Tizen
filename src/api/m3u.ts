@@ -119,7 +119,7 @@ export function parseFreeTvMarkdown(mdText: string): ParsedM3uResult['entries'] 
   return out;
 }
 
-const FREE_CACHE_KEY = 'free_tv_catalog_v3';
+const FREE_CACHE_KEY = 'free_tv_catalog_v4';
 const FREE_TTL_MS = 2 * 3600 * 1000;
 
 function isWebPageStreamUrl(name: string, url: string): boolean {
@@ -162,6 +162,7 @@ function classifyFastFreeStream(
   var region = '';
   if (
     fallbackSrcId === 'iptvorg_ca' ||
+    fallbackSrcId === 'freetv_ca' ||
     low.indexOf('-ca.') !== -1 ||
     low.indexOf('-ca/') !== -1 ||
     low.indexOf('samsungca') !== -1 ||
@@ -170,24 +171,19 @@ function classifyFastFreeStream(
   ) {
     region = 'ca';
   } else if (
-    fallbackSrcId === 'iptvorg_uk' ||
     low.indexOf('-uk.') !== -1 ||
     low.indexOf('-gb.') !== -1 ||
     low.indexOf('-uk/') !== -1 ||
     low.indexOf('samsunguk') !== -1 ||
-    nameLow.indexOf(' (uk)') !== -1 ||
-    nameLow.indexOf(' uk ') !== -1
-  ) {
-    region = 'uk';
-  } else if (
-    fallbackSrcId === 'iptvorg_au' ||
     low.indexOf('-au.') !== -1 ||
     low.indexOf('-au/') !== -1 ||
     low.indexOf('samsungau') !== -1 ||
+    nameLow.indexOf(' (uk)') !== -1 ||
+    nameLow.indexOf(' uk ') !== -1 ||
     nameLow.indexOf(' australia') !== -1 ||
     nameLow.indexOf(' (au)') !== -1
   ) {
-    region = 'au';
+    return { catId: 'BLOCKED_FOREIGN', label: '' };
   } else if (
     fallbackSrcId === 'iptvorg_us' ||
     low.indexOf('-us.') !== -1 ||
@@ -201,6 +197,8 @@ function classifyFastFreeStream(
     region = 'us';
   }
 
+  var effectiveRegion = region || (fallbackSrcId && fallbackSrcId.indexOf('ca') !== -1 ? 'ca' : 'us');
+
   if (
     low.indexOf('jmp2.uk/plu-') !== -1 ||
     low.indexOf('pluto.tv/') !== -1 ||
@@ -208,26 +206,21 @@ function classifyFastFreeStream(
     low.indexOf('-pluto.') !== -1 ||
     low.indexOf('-pluto/') !== -1
   ) {
-    if (region === 'ca') return { catId: 'fast_pluto_ca', label: '🇨🇦 Pluto TV (Canada)' };
-    if (region === 'uk') return { catId: 'fast_pluto_uk', label: '🇬🇧 Pluto TV (UK)' };
-    if (region === 'us') return { catId: 'fast_pluto_us', label: '🇺🇸 Pluto TV (USA)' };
-    return { catId: 'fast_pluto_intl', label: '🌐 Pluto TV (Global)' };
+    return effectiveRegion === 'ca'
+      ? { catId: 'fast_pluto_ca', label: '🇨🇦 Pluto TV (Canada)' }
+      : { catId: 'fast_pluto_us', label: '🇺🇸 Pluto TV (USA)' };
   }
   if (
     low.indexOf('samsung.wurl.tv') !== -1 ||
     low.indexOf('jmp2.uk/stvp-') !== -1 ||
     low.indexOf('samsungca') !== -1 ||
     low.indexOf('samsungus') !== -1 ||
-    low.indexOf('samsunguk') !== -1 ||
-    low.indexOf('samsungau') !== -1 ||
     low.indexOf('samsungheadend') !== -1 ||
     low.indexOf('-samsung.') !== -1
   ) {
-    if (region === 'ca') return { catId: 'fast_samsung_ca', label: '🇨🇦 Samsung TV Plus (Canada)' };
-    if (region === 'uk') return { catId: 'fast_samsung_uk', label: '🇬🇧 Samsung TV Plus (UK)' };
-    if (region === 'au') return { catId: 'fast_samsung_au', label: '🇦🇺 Samsung TV Plus (Australia)' };
-    if (region === 'us') return { catId: 'fast_samsung_us', label: '🇺🇸 Samsung TV Plus (USA)' };
-    return { catId: 'fast_samsung_intl', label: '🌐 Samsung TV Plus (Global)' };
+    return effectiveRegion === 'ca'
+      ? { catId: 'fast_samsung_ca', label: '🇨🇦 Samsung TV Plus (Canada)' }
+      : { catId: 'fast_samsung_us', label: '🇺🇸 Samsung TV Plus (USA)' };
   }
   if (
     low.indexOf('.plex.wurl.tv') !== -1 ||
@@ -235,11 +228,9 @@ function classifyFastFreeStream(
     low.indexOf('-plex/') !== -1 ||
     low.indexOf('-plex.') !== -1 ||
     low.indexOf('-plex-us') !== -1 ||
-    low.indexOf('-plex-ca') !== -1 ||
-    low.indexOf('-plex-uk') !== -1
+    low.indexOf('-plex-ca') !== -1
   ) {
-    if (region === 'us') return { catId: 'fast_plex_us', label: '🇺🇸 Plex Live TV (USA)' };
-    return { catId: 'fast_plex_intl', label: '🌐 Plex Live TV (Global)' };
+    return { catId: 'fast_plex_us', label: '🇺🇸 Plex Live TV (USA)' };
   }
   if (
     low.indexOf('.roku.wurl.tv') !== -1 ||
@@ -248,9 +239,7 @@ function classifyFastFreeStream(
     low.indexOf('-roku.') !== -1 ||
     low.indexOf('circle-roku') !== -1
   ) {
-    return region === 'us'
-      ? { catId: 'fast_roku_us', label: '🇺🇸 Roku Channel (USA)' }
-      : { catId: 'fast_roku_intl', label: '🌐 Roku Channel (Global)' };
+    return { catId: 'fast_roku_us', label: '🇺🇸 Roku Channel (USA)' };
   }
   if (
     low.indexOf('.xumo.wurl.tv') !== -1 ||
@@ -259,9 +248,7 @@ function classifyFastFreeStream(
     low.indexOf('-xumo.') !== -1 ||
     low.indexOf('-xumo/') !== -1
   ) {
-    return region === 'us'
-      ? { catId: 'fast_xumo_us', label: '🇺🇸 Xumo (USA)' }
-      : { catId: 'fast_xumo_intl', label: '🌐 Xumo (Global)' };
+    return { catId: 'fast_xumo_us', label: '🇺🇸 Xumo (USA)' };
   }
   return null;
 }
@@ -315,7 +302,7 @@ export async function loadFreeTvCatalog(
     if (!key || isWebPageStreamUrl(name, key)) return;
     var fastInfo = classifyFastFreeStream(key, name, primaryCatId);
     if (fastInfo) {
-      if (fastInfo.catId === 'BLOCKED_TUBI' || !includeFast) return;
+      if (fastInfo.catId === 'BLOCKED_TUBI' || fastInfo.catId === 'BLOCKED_FOREIGN' || !includeFast) return;
       primaryCatId = fastInfo.catId;
       sourceLabel = fastInfo.label;
     }
@@ -408,8 +395,7 @@ export async function loadFreeTvCatalog(
     var m3u = parseM3uContent(res.txt, res.src.label);
     for (var j = 0; j < m3u.entries.length; j++) {
       var item = m3u.entries[j];
-      var fallbackLang = item.lang || (res.src.id === 'iptvorg_eng' ? 'English' : '');
-      addChannel(item.name, res.src.label, item.url, item.logo, res.src.id, fallbackLang);
+      addChannel(item.name, res.src.label, item.url, item.logo, res.src.id, item.lang || '');
     }
   }
 
@@ -528,18 +514,6 @@ export async function loadFreeTvCatalog(
       var fCat = FAST_FREE_SOURCES[fsIdx];
       if ((catCounts[fCat.id] || 0) > 0) {
         categories.push({ id: fCat.id, name: fCat.label });
-      }
-    }
-    var intlFast: Array<{ id: string; name: string }> = [
-      { id: 'fast_pluto_intl', name: '🌐 Pluto TV (Global)' },
-      { id: 'fast_samsung_intl', name: '🌐 Samsung TV Plus (Global)' },
-      { id: 'fast_plex_intl', name: '🌐 Plex Live TV (Global)' },
-      { id: 'fast_roku_intl', name: '🌐 Roku Channel (Global)' },
-      { id: 'fast_xumo_intl', name: '🌐 Xumo (Global)' }
-    ];
-    for (var ii = 0; ii < intlFast.length; ii++) {
-      if ((catCounts[intlFast[ii].id] || 0) > 0) {
-        categories.push(intlFast[ii]);
       }
     }
   }

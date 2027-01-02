@@ -3,6 +3,7 @@ export type NavSection =
   | 'SEARCH'
   | 'GUIDE'
   | 'FREE TV'
+  | 'FREE VOD'
   | 'MOVIES'
   | 'SERIES'
   | 'FAVOURITES'

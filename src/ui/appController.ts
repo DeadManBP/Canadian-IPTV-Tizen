@@ -1,3 +1,4 @@
+import { clearArchiveMemoryCaches } from '../api/archive';
 import { checkGitHubUpdate } from '../api/updater';
 import { findOtherChannelVersions, invalidateVodRuntimeCaches } from '../api/xtream';
 import { AvPlayController } from '../player/avplayController';
@@ -44,6 +45,7 @@ import {
   renderTvGuideScreen,
   renderVodCatalogScreen
 } from './screensBrowse';
+import { renderFreeVodScreen } from './screensFreeVod';
 import { renderSettingsScreen, renderSourcesScreen } from './screensManage';
 
 const NAV_ITEMS: Array<{ id: NavSection | '__EXIT__'; icon: string; label: string }> = [
@@ -51,6 +53,7 @@ const NAV_ITEMS: Array<{ id: NavSection | '__EXIT__'; icon: string; label: strin
   { id: 'SEARCH', icon: '🔎', label: 'Search' },
   { id: 'GUIDE', icon: '📺', label: 'TV Guide' },
   { id: 'FREE TV', icon: '📡', label: 'Free TV' },
+  { id: 'FREE VOD', icon: '🎞', label: 'Free VOD' },
   { id: 'MOVIES', icon: '🎬', label: 'Movies' },
   { id: 'SERIES', icon: '🎞', label: 'TV Shows' },
   { id: 'FAVOURITES', icon: '★', label: 'My List' },
@@ -362,6 +365,7 @@ export class AppController {
         this.freeCatalog = null;
         this.epgCache = {};
         invalidateVodRuntimeCaches();
+        clearArchiveMemoryCaches();
       },
       parentalUnlocked: this.parentalUnlocked,
       setParentalUnlocked: (u: boolean) => { this.parentalUnlocked = u; },
@@ -373,6 +377,7 @@ export class AppController {
     else if (this.activeSection === 'SEARCH') renderSearchScreen(browseHost);
     else if (this.activeSection === 'GUIDE') renderTvGuideScreen(browseHost, forceRefresh);
     else if (this.activeSection === 'FREE TV') renderFreeTvScreen(browseHost, forceRefresh);
+    else if (this.activeSection === 'FREE VOD') renderFreeVodScreen(browseHost, forceRefresh);
     else if (this.activeSection === 'MOVIES') renderVodCatalogScreen(browseHost, false, forceRefresh);
     else if (this.activeSection === 'SERIES') renderVodCatalogScreen(browseHost, true, forceRefresh);
     else if (this.activeSection === 'FAVOURITES') renderFavouritesScreen(browseHost);

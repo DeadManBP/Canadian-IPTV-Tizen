@@ -32,24 +32,6 @@ export const FREE_SOURCES: Array<{
     label: '🇺🇸 USA (Public iptv-org)',
     url: 'https://iptv-org.github.io/iptv/countries/us.m3u',
     tag: ''
-  },
-  {
-    id: 'iptvorg_uk',
-    label: '🇬🇧 UK (Public iptv-org)',
-    url: 'https://iptv-org.github.io/iptv/countries/uk.m3u',
-    tag: ''
-  },
-  {
-    id: 'iptvorg_au',
-    label: '🇦🇺 Australia (Public iptv-org)',
-    url: 'https://iptv-org.github.io/iptv/countries/au.m3u',
-    tag: ''
-  },
-  {
-    id: 'iptvorg_eng',
-    label: '🌐 English Worldwide',
-    url: 'https://iptv-org.github.io/iptv/languages/eng.m3u',
-    tag: ''
   }
 ];
 
@@ -72,12 +54,6 @@ export const FAST_FREE_SOURCES: Array<{
     tag: ''
   },
   {
-    id: 'fast_pluto_uk',
-    label: '🇬🇧 Pluto TV (UK)',
-    url: 'https://iptv-org.github.io/iptv/sources/uk_pluto.m3u',
-    tag: ''
-  },
-  {
     id: 'fast_samsung_ca',
     label: '🇨🇦 Samsung TV Plus (Canada)',
     url: 'https://iptv-org.github.io/iptv/sources/ca_samsung.m3u',
@@ -87,18 +63,6 @@ export const FAST_FREE_SOURCES: Array<{
     id: 'fast_samsung_us',
     label: '🇺🇸 Samsung TV Plus (USA)',
     url: 'https://iptv-org.github.io/iptv/sources/us_samsung.m3u',
-    tag: ''
-  },
-  {
-    id: 'fast_samsung_uk',
-    label: '🇬🇧 Samsung TV Plus (UK)',
-    url: 'https://iptv-org.github.io/iptv/sources/uk_samsung.m3u',
-    tag: ''
-  },
-  {
-    id: 'fast_samsung_au',
-    label: '🇦🇺 Samsung TV Plus (Australia)',
-    url: 'https://iptv-org.github.io/iptv/sources/au_samsung.m3u',
     tag: ''
   },
   {
