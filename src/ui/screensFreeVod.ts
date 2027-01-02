@@ -38,8 +38,8 @@ function showArchiveNoticeDialog(): Promise<void> {
   return showMessage(
     '🎞',
     'Free VOD • Internet Archive',
-    'Canadian IPTV streams Free VOD titles directly from curated Public Domain & Open-Access collections at Archive.org ' +
-      '(Feature Films, Sci-Fi & Horror, Film Noir, Comedy Classics, Silent Cinema, Classic Cartoons, Vintage TV, and Prelinger Archives).\n\n' +
+    'Canadian IPTV streams Free VOD titles directly from curated Public Domain & Creative Commons / Open-Access collections at Archive.org ' +
+      '(Feature Films, Sci-Fi & Horror, Film Noir, Comedy Classics, Silent Cinema, Classic Cartoons, Vintage TV, Classic Sitcoms, PD & Indie Wrestling, and Prelinger Archives).\n\n' +
       '• Compatibility: Only H.264 / MPEG4 (.mp4) files are shown for reliable TV playback.\n' +
       '• Subtitles: OpenSubtitles v3 uses each title and release year to look up matching captions.\n' +
       '• Note: Some vintage transfers are hosted across distributed Archive mirrors, so buffering or speed can vary.'
@@ -226,7 +226,7 @@ export async function renderFreeVodScreen(host: BrowseHost, forceRefresh?: boole
   var searchInput = document.createElement('input');
   searchInput.type = 'search';
   searchInput.className = 'tv-input';
-  searchInput.placeholder = 'Search Archive.org movies & classic TV (e.g. Chaplin, Night, Flash Gordon)…';
+  searchInput.placeholder = 'Search Archive.org titles (e.g. Chaplin, Lucy, Hillbillies, Wrestling)…';
   searchInput.value = savedArchiveQuery;
   searchInput.style.flex = '1';
 
