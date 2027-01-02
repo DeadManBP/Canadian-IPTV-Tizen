@@ -72,6 +72,18 @@ export const ARCHIVE_COLLECTIONS: ArchiveCollectionSpec[] = [
     query: '(collection:classic_cartoons OR collection:more_animation)'
   },
   { id: 'classic_tv', label: '📡  Vintage TV & Serials', query: 'collection:classic_tv' },
+  {
+    id: 'classic_sitcoms',
+    label: '🎭  Classic Sitcoms',
+    query:
+      '(collection:classic_tv AND (licenseurl:*publicdomain* OR licenseurl:*zero*) AND (subject:sitcom OR subject:"situation comedy" OR title:("Beverly Hillbillies" OR "The Lucy Show" OR "Lucy" OR "Andy Griffith" OR "Ozzie" OR "Burns and Allen" OR "Jack Benny" OR "Dick Van Dyke" OR "Petticoat Junction" OR "My Little Margie" OR "Life with Elizabeth" OR "Date with the Angels" OR "Abbott and Costello" OR "I Married Joan" OR "Steptoe" OR "Topper" OR "Beulah" OR "Dusty\'s Trail" OR "Make Room for Daddy" OR "McHale" OR "Green Acres" OR "Dennis the Menace" OR "Mister Ed" OR "Bachelor Father" OR "Our Miss Brooks")) AND NOT year:[1978 TO 2030] AND NOT title:promo)'
+  },
+  {
+    id: 'pd_wrestling',
+    label: '🏆  PD & Indie Wrestling',
+    query:
+      '(identifier:(GMoWV2-Digiview-PDDisc OR sportsbeamswrestlingthrills OR 88064-wrestling-vwr OR "the-fat-and-lean-wrestling-match-1900-nouvelles-luttes-extravagantes-directed-by-georges-melies" OR "the-wrestler-1974" OR RacketGirls1951 OR TheManlyArts OR 621211TheJackBennyProgramS13e11JackRefereesAWrestlingMatch OR 6msIyPuUrODjuTSo6hNPFylXQkli5v OR yaIkY59TRTpSBnQfg7al9vpIlG1iMg OR "doctor-of-doom-1963-full-movie" OR "el-santo-vs-la-invasion-de-los-marcianos-1967-pelicula-completa") OR (collection:community_media AND (title:"Powerhouse Wrestling" OR title:"Championship Wrestling" OR title:"New World Wrestling" OR title:"Wrestling From Japan" OR subject:"pro wrestling" OR subject:"professional wrestling") AND (licenseurl:*creativecommons* OR licenseurl:*publicdomain* OR licenseurl:*zero*)))'
+  },
   { id: 'prelinger', label: '📽  Documentaries & Retro', query: 'collection:prelinger' }
 ];
 
@@ -127,7 +139,10 @@ function parseYear(rawYear: string, rawDate: string): string {
   return m ? m[1] : '';
 }
 
-function collectionPrettyLabel(rawCollection: unknown, fallbackLabel: string): string {
+function collectionPrettyLabel(rawCollection: unknown, fallbackLabel: string, selectedColId?: string): string {
+  if (selectedColId === 'classic_sitcoms' || selectedColId === 'pd_wrestling') {
+    return fallbackLabel;
+  }
   var list: string[] = Array.isArray(rawCollection)
     ? rawCollection.map((x) => String(x || ''))
     : rawCollection != null
@@ -135,7 +150,7 @@ function collectionPrettyLabel(rawCollection: unknown, fallbackLabel: string): s
     : [];
   for (var i = 0; i < ARCHIVE_COLLECTIONS.length; i++) {
     var col = ARCHIVE_COLLECTIONS[i];
-    if (col.id === 'all') continue;
+    if (col.id === 'all' || col.id === 'classic_sitcoms' || col.id === 'pd_wrestling') continue;
     for (var j = 0; j < list.length; j++) {
       var low = list[j].toLowerCase();
       if (
@@ -202,6 +217,7 @@ export async function searchArchiveVod(
     }
   }
 
+  var pageNum = Math.floor(start / Math.max(1, rows)) + 1;
   var qInfo = buildArchiveQuery(collectionId, cleanQ);
   var url =
     'https://archive.org/advancedsearch.php?q=' +
@@ -211,8 +227,8 @@ export async function searchArchiveVod(
     encodeURIComponent(sortSpec) +
     '&rows=' +
     rows +
-    '&start=' +
-    start +
+    '&page=' +
+    pageNum +
     '&output=json';
 
   var json = await httpGetJson<any>(url, 18000);
@@ -238,7 +254,7 @@ export async function searchArchiveVod(
       creator: creator,
       downloads: downloads,
       avgRating: avgRating,
-      collectionLabel: collectionPrettyLabel(d.collection, qInfo.colLabel),
+      collectionLabel: collectionPrettyLabel(d.collection, qInfo.colLabel, collectionId),
       posterUrl: archivePosterUrl(id)
     });
   }
